@@ -1,17 +1,27 @@
-import type { EnvKind, Game, GameOptions } from '../game/Game'
+import type { EnvKind, Game, GameOptions, Hud } from '../game/Game'
 import type { Input } from '../game/Input'
 import { VEHICLES, type VehicleKind } from '../game/Vehicles'
+import { circuitSamples } from '../world/Circuit'
+import { Designer } from './Designer'
 
-type State = 'menu' | 'race' | 'paused'
+type State = 'menu' | 'race' | 'paused' | 'design'
+
+const ASSETS = import.meta.env.BASE_URL + 'assets/'
 
 const WORLDS: Record<EnvKind, { name: string; place: string; img: string }> = {
-  city: { name: 'City', place: 'Grimsby & Cleethorpes', img: '/assets/postcard-grimsby.jpg' },
-  countryside: { name: 'Countryside', place: 'Laceby', img: '/assets/postcard-laceby.jpg' },
+  city: { name: 'City', place: 'Grimsby & Cleethorpes', img: ASSETS + 'postcard-grimsby.jpg' },
+  countryside: { name: 'Countryside', place: 'Laceby', img: ASSETS + 'postcard-laceby.jpg' },
 }
 
 const STORE = 'endless-racer'
 const MPH = 2.237
 const MILE = 1609.34
+
+/** Seconds -> m:ss.s */
+const lapText = (t: number) => {
+  const n = Math.floor(t * 10)
+  return `${Math.floor(n / 600)}:${String(Math.floor((n % 600) / 10)).padStart(2, '0')}.${n % 10}`
+}
 
 const chevrons = (flip: boolean) =>
   `<svg viewBox="0 0 48 48" ${flip ? 'style="transform:scaleX(-1)"' : ''}><path d="M10 12l12 12-12 12M26 12l12 12-12 12" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
@@ -25,6 +35,13 @@ export class UI {
   private state: State = 'menu'
   private env: EnvKind = 'city'
   private vehicle: VehicleKind = 'sports'
+  private crazy = false
+  private designer: Designer
+  private hudEl: HTMLElement
+  private lap: HTMLElement
+  private lapTime: HTMLElement
+  private best: HTMLElement
+  private boosting = false
   private root = document.createElement('div')
   private mph: HTMLElement
   private mi: HTMLElement
@@ -45,12 +62,23 @@ export class UI {
     })()
     if (saved.env in WORLDS) this.env = saved.env
     if (saved.vehicle in VEHICLES) this.vehicle = saved.vehicle
+    this.crazy = saved.crazy === true
 
     this.root.id = 'ui'
     this.root.innerHTML = this.template()
     document.body.append(this.root)
     this.mph = $(this.root, '.mph')
     this.mi = $(this.root, '.mi')
+    this.hudEl = $(this.root, '.hud')
+    this.lap = $(this.root, '.lap')
+    this.lapTime = $(this.root, '.lt')
+    this.best = $(this.root, '.best')
+    this.designer = new Designer(this.root, {
+      crazy: () => this.crazy,
+      back: () => this.setState('menu'),
+      race: (path) => this.startRace({ env: this.env, vehicle: this.vehicle, crazy: this.crazy, circuit: circuitSamples(path) }),
+    })
+    this.game.onPickup = () => this.pop()
 
     this.wire()
     this.syncChoices()
@@ -81,13 +109,19 @@ export class UI {
       <section class="menu">
         <h1>Endless Racer</h1>
         <div class="cards">${worlds}</div>
+        <div class="extras">
+          <button class="toggle crazy" aria-pressed="false"><span class="bolt">&#9889;</span><span><b>Crazy mode</b><small>Boosts, power-ups &amp; loops</small></span><span class="sw"><i></i></span></button>
+          <button class="toggle design"><span class="bolt">&#127937;</span><span><b>Design a track</b><small>Draw your own circuit</small></span></button>
+        </div>
         <div class="bottom">
           <div class="vehicles">${vehicles}</div>
           <button class="start">Start</button>
         </div>
         <p class="hint">Keyboard: arrows or WASD to drive &middot; Esc or P to pause</p>
       </section>
-      <div class="hud"><div class="pill"><b class="mph">0</b><small>mph</small><span class="sep"></span><span class="mi">0.00</span><small>mi</small></div>
+      <div class="hud"><div class="lapbox"><b class="lap">Lap 1</b><span class="lt">0:00.0</span><small class="best"></small></div>
+        <div class="boost">BOOST!</div><div class="wrong">Wrong way! &#8634;</div><div class="pop">&#9889;</div>
+        <div class="pill"><b class="mph">0</b><small>mph</small><span class="sep"></span><span class="mi">0.00</span><small>mi</small></div>
         <button class="round pause-btn" aria-label="Pause"><svg viewBox="0 0 48 48"><path d="M16 11v26M32 11v26" stroke="#fff" stroke-width="8" stroke-linecap="round"/></svg></button></div>
       <div class="touch">
         <div class="steer"><button class="pad round" data-c="left" aria-label="Steer left">${chevrons(true)}</button><button class="pad round" data-c="right" aria-label="Steer right">${chevrons(false)}</button></div>
@@ -109,7 +143,12 @@ export class UI {
       b.addEventListener('click', () => this.choose({ vehicle: b.dataset.vehicle as VehicleKind })),
     )
     this.root.querySelectorAll<HTMLElement>('[data-c]').forEach((b) => this.input.bind(b, b.dataset.c as never))
-    on('.start', () => this.startRace({ env: this.env, vehicle: this.vehicle }))
+    on('.start', () => this.startRace({ env: this.env, vehicle: this.vehicle, crazy: this.crazy }))
+    on('.crazy', () => this.choose({ crazy: !this.crazy }))
+    on('.design', () => {
+      this.setState('design')
+      this.designer.open()
+    })
     on('.pause-btn', () => this.pause())
     on('.resume', () => this.resume())
     on('.restart', () => this.startRace(this.game.options!))
@@ -120,7 +159,7 @@ export class UI {
     matchMedia('(orientation: portrait)').addEventListener('change', (e) => e.matches && this.pause())
     addEventListener('keydown', (e) => {
       if (e.code === 'Enter' && this.state === 'menu' && !(e.target as HTMLElement).closest('button'))
-        this.startRace({ env: this.env, vehicle: this.vehicle })
+        this.startRace({ env: this.env, vehicle: this.vehicle, crazy: this.crazy })
     })
 
     // Touch controls: coarse pointers, any real touch, or ?touch=1 for testing.
@@ -132,11 +171,12 @@ export class UI {
     addEventListener('dblclick', (e) => e.preventDefault())
   }
 
-  private choose(c: { env?: EnvKind; vehicle?: VehicleKind }) {
+  private choose(c: { env?: EnvKind; vehicle?: VehicleKind; crazy?: boolean }) {
     this.env = c.env ?? this.env
     this.vehicle = c.vehicle ?? this.vehicle
+    this.crazy = c.crazy ?? this.crazy
     try {
-      localStorage.setItem(STORE, JSON.stringify({ env: this.env, vehicle: this.vehicle }))
+      localStorage.setItem(STORE, JSON.stringify({ env: this.env, vehicle: this.vehicle, crazy: this.crazy }))
     } catch {
       /* private mode: just don't remember */
     }
@@ -145,6 +185,7 @@ export class UI {
   }
 
   private syncChoices() {
+    $(this.root, '.crazy').setAttribute('aria-pressed', String(this.crazy))
     this.root.querySelectorAll<HTMLElement>('[data-env]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.env === this.env)))
     this.root.querySelectorAll<HTMLElement>('[data-vehicle]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.vehicle === this.vehicle)))
   }
@@ -163,6 +204,8 @@ export class UI {
   startRace(opts: GameOptions) {
     this.game.start(opts)
     this.shown = ''
+    this.boosting = false
+    this.hudEl.classList.remove('boosting', 'flash', 'popping', 'lost', 'circuit')
     this.setState('race')
   }
 
@@ -182,13 +225,39 @@ export class UI {
     this.attract()
   }
 
+  private pop() {
+    this.retrigger('popping')
+  }
+
+  /** Restart a one-shot CSS animation class on the HUD. */
+  private retrigger(cls: string) {
+    this.hudEl.classList.remove(cls)
+    void this.hudEl.offsetWidth
+    this.hudEl.classList.add(cls)
+  }
+
   /** Wired to game.onHud; only touches the DOM when the displayed text changes. */
-  hud = ({ speed, distance }: { speed: number; distance: number }) => {
+  hud = ({ speed, distance, boosting, lap, lapTime, bestLap, wrongWay }: Hud) => {
     const m = String(Math.round(speed * MPH))
     const d = (distance / MILE).toFixed(2)
-    if (m + d === this.shown) return
-    this.shown = m + d
+    const lt = lapTime === undefined ? '' : lapText(lapTime)
+    const key = `${m}|${d}|${lap ?? ''}|${lt}|${bestLap ?? ''}|${boosting}|${!!wrongWay}`
+    if (key === this.shown) return
+    this.shown = key
     this.mph.textContent = m
     this.mi.textContent = d
+    const circuit = lap !== undefined
+    this.hudEl.classList.toggle('circuit', circuit)
+    if (circuit) {
+      this.lap.textContent = `Lap ${lap}`
+      this.lapTime.textContent = lt
+      this.best.textContent = bestLap === undefined ? '' : `Best ${lapText(bestLap)}`
+    }
+    if (boosting !== this.boosting) {
+      this.boosting = boosting
+      this.hudEl.classList.toggle('boosting', boosting)
+      if (boosting) this.retrigger('flash')
+    }
+    this.hudEl.classList.toggle('lost', !!wrongWay)
   }
 }
