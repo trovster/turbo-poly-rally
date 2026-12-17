@@ -31,6 +31,6 @@ export class ChaseCamera {
     this.camera.position.copyFrom(this.pos)
     this.camera.upVector.copyFrom(this.up)
     this.camera.setTarget(car.position.add(this.up.scale(1.2)).addInPlace(this.dir.scale(4)))
-    this.camera.fov += (0.85 + speed * 0.3 - this.camera.fov) * ease(3)
+    this.camera.fov += (0.85 + speed * 0.3 + (car.boost > 0 ? 0.12 : 0) - this.camera.fov) * ease(3)
   }
 }

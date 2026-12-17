@@ -1,8 +1,14 @@
-import { Mesh, Scene, TransformNode } from '@babylonjs/core'
-import { box, makeProp } from '../world/Environment'
-import { MeshBuilder } from '@babylonjs/core'
+import { Color3, Mesh, MeshBuilder, Quaternion, Scene, StandardMaterial, TransformNode, Vector3 } from '@babylonjs/core'
+import { makeProp } from '../world/Environment'
 
 export type VehicleKind = 'sports' | 'pickup' | 'bike'
+
+/** Menu labels; keep in step with STATS in Car.ts. */
+export const VEHICLES: Record<VehicleKind, { name: string; blurb: string; color: string }> = {
+  sports: { name: 'Sports car', blurb: 'Fastest, grippy', color: '#ff4f8b' },
+  pickup: { name: 'Pick-up truck', blurb: 'Tough and drifty', color: '#2f5be0' },
+  bike: { name: 'Motorbike', blurb: 'Quick and nimble', color: '#ff9a1f' },
+}
 
 /**
  * root: positioned/oriented by Car each frame. Origin on the ground, +Z forward, +Y up, +X right.
@@ -15,22 +21,358 @@ export interface VehicleModel {
   wheels: { node: TransformNode; radius: number; front: boolean }[]
 }
 
-// Placeholder box car; replaced by detailed low-poly models.
-export function buildVehicle(scene: Scene, _kind: VehicleKind): VehicleModel {
+const sides = [-1, 1]
+const rubber = '#151522'
+const black = '#222335'
+const graphite = '#394057'
+const chrome = '#b4c4da'
+const orange = '#ff8615'
+const amber = '#ffcf54'
+const red = '#ff2440'
+
+type Point = [x: number, y: number, z: number]
+type Section = [height: number, halfWidth: number, rear: number, front: number, corner: number]
+
+/** Build in local coordinates. makeProp bakes the individual transforms during the merge. */
+function parts(scene: Scene) {
+  const pieces: [Mesh, string][] = []
+
+  function block(color: string, w: number, h: number, d: number, x: number, y: number, z: number, pitch = 0) {
+    const mesh = MeshBuilder.CreateBox('block', { width: w, height: h, depth: d }, scene)
+    mesh.position.set(x, y, z)
+    mesh.rotation.x = pitch
+    pieces.push([mesh, color])
+  }
+
+  function beam(color: string, width: number, from: Point, to: Point, depth = width) {
+    const a = new Vector3(...from)
+    const b = new Vector3(...to)
+    const axis = b.subtract(a)
+    const mesh = MeshBuilder.CreateBox('beam', { width, height: axis.length(), depth }, scene)
+    mesh.position.copyFrom(Vector3.Center(a, b))
+    mesh.rotationQuaternion = Quaternion.FromUnitVectorsToRef(Vector3.Up(), axis.normalize(), new Quaternion())
+    pieces.push([mesh, color])
+  }
+
+  function cylinder(color: string, diameter: number, height: number, tessellation: number, centre: Point, pitch: number, roll = 0) {
+    const mesh = MeshBuilder.CreateCylinder('cylinder', { diameter, height, tessellation }, scene)
+    mesh.position.set(...centre)
+    mesh.rotation.set(pitch, 0, roll)
+    mesh.bakeCurrentTransformIntoVertices()
+    pieces.push([mesh, color])
+  }
+
+  function disc(color: string, radius: number, x: number, y: number, z: number, yaw: number, tessellation = 12, pitch = 0) {
+    const mesh = MeshBuilder.CreateDisc('disc', { radius, tessellation }, scene)
+    mesh.rotation.set(pitch, yaw, 0)
+    mesh.position.set(x, y, z)
+    pieces.push([mesh, color])
+  }
+
+  function ribbon(color: string, pathArray: Vector3[][], flip = false, closePath = false) {
+    const sideOrientation = flip ? Mesh.BACKSIDE : Mesh.FRONTSIDE
+    pieces.push([MeshBuilder.CreateRibbon('panel', { pathArray, sideOrientation, closePath }, scene), color])
+  }
+
+  // Surface details need only the outward-facing quad.
+  function panel(color: string, w: number, h: number, x: number, y: number, z: number, pitch = 0, yaw = 0) {
+    const mesh = MeshBuilder.CreatePlane('trim', { width: w, height: h }, scene)
+    mesh.position.set(x, y, z)
+    mesh.rotation.set(pitch, yaw, 0)
+    pieces.push([mesh, color])
+  }
+
+  // Join horizontal octagons. Varying their overhangs gives a raked screen or a stepped shoulder.
+  function shell(color: string, ...sections: Section[]) {
+    const rings = sections.map(([y, x, rear, front, c]) => [
+      new Vector3(-x + c, y, front), new Vector3(x - c, y, front),
+      new Vector3(x, y, front - c), new Vector3(x, y, rear + c),
+      new Vector3(x - c, y, rear), new Vector3(-x + c, y, rear),
+      new Vector3(-x, y, rear + c), new Vector3(-x, y, front - c),
+    ])
+    ribbon(color, rings, false, true)
+    for (const ring of [rings[0], rings[rings.length - 1]]) {
+      ribbon(color, [[ring[5], ring[6], ring[7], ring[0]], [ring[4], ring[3], ring[2], ring[1]]], ring === rings[0])
+    }
+  }
+
+  function merge(name: string, parent: TransformNode, material?: StandardMaterial) {
+    const mesh = makeProp(scene, name, pieces)
+    mesh.parent = parent
+    mesh.isVisible = true
+    if (material) mesh.material = material
+    return mesh
+  }
+
+  return { block, beam, cylinder, disc, ribbon, panel, shell, merge }
+}
+
+type Parts = ReturnType<typeof parts>
+
+function wheel(scene: Scene, parent: TransformNode, kind: VehicleKind, x: number, z: number, radius: number, width: number) {
+  const node = new TransformNode('wheelPivot', scene)
+  node.parent = parent
+  node.position.set(x, radius, z)
+  const group = parts(scene)
+  // Bake the axle along X so the pivot remains free to spin and steer.
+  group.cylinder(rubber, 2 * radius, width, 12, [0, 0, 0], 0, Math.PI / 2)
+
+  const rim = radius * (kind === 'pickup' ? 0.64 : 0.73)
+  for (const s of x === 0 ? sides : [Math.sign(x)]) {
+    const face = s * width / 2
+    const yaw = -s * Math.PI / 2
+    group.disc(kind === 'sports' ? VEHICLES.sports.color : orange, rim, face + s * 0.002, 0, 0, yaw)
+    group.disc('#10111c', rim * 0.92, face + s * 0.004, 0, 0, yaw)
+    // Six raised, tapered spokes with a ridge to catch the light as they spin.
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3
+      const spoke = (r: number, w: number, h: number) =>
+        new Vector3(face + s * h, r * Math.cos(a) - w * Math.sin(a), r * Math.sin(a) + w * Math.cos(a))
+      group.ribbon(graphite, [-1, 0, 1].map((k) => [
+        spoke(0.02, k * 0.04, k ? 0.006 : 0.023), spoke(rim * 0.93, k * 0.023, k ? 0.006 : 0.014),
+      ]), s < 0)
+    }
+    group.disc('#677289', rim * 0.31, face + s * 0.025, 0, 0, yaw, 8)
+  }
+  group.merge('wheel', node)
+  return { node, radius, front: z > 0 }
+}
+
+/** The outer lip rolls back into the wheel well. Leave the lower half of the tyre exposed. */
+function arches(body: Parts, color: string, axle: number, radius: number, shoulder: number) {
+  for (const s of sides) {
+    for (const z of [-axle, axle]) {
+      const arc = (x: number, r: number, top?: number) => Array.from({ length: 7 }, (_, i) => {
+        const a = (i - 3) * Math.PI / 6
+        return new Vector3(s * x, top ?? radius + r * Math.cos(a), z + r * Math.sin(a))
+      })
+      const outer = radius + 0.12
+      body.ribbon(color, [arc(0.91, outer, shoulder), arc(0.96, outer)], s < 0)
+      body.ribbon(color, [arc(0.96, outer), arc(1.065, radius + 0.085), arc(1.075, radius + 0.03)], s < 0)
+      body.ribbon(rubber, [arc(1.075, radius + 0.03), arc(0.61, radius + 0.03)], s < 0)
+    }
+  }
+}
+
+function pickup(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
+  const blue = VEHICLES.pickup.color
+  const axle = 1.35
+  const radius = 0.44
+  for (const s of sides) {
+    for (const z of [-axle, axle]) model.wheels.push(wheel(scene, model.root, 'pickup', s * 0.85, z, radius, 0.41))
+  }
+  body.block(black, 1.29, 0.4, 3.95, 0, 0.53, 0)
+  body.shell(blue, [0.32, 0.86, -0.87, 0.87, 0.08], [0.87, 0.956, -0.88, 0.88, 0.05], [1.04, 0.85, -0.8, 0.85, 0.08])
+  body.shell(blue, [0.89, 0.95, 0.68, 2.03, 0.1], [1.04, 0.85, 0.66, 1.96, 0.1])
+  arches(body, black, axle, radius, 1.01)
+
+  // A small cab with wraparound amber glass, thick corner posts and a bevelled roof.
+  body.shell('#66321d', [1.025, 0.828, -0.72, 0.85, 0.115], [1.535, 0.701, -0.58, 0.48, 0.085])
+  body.shell(blue, [1.51, 0.74, -0.63, 0.53, 0.1], [1.595, 0.67, -0.57, 0.47, 0.09])
+  body.block(black, 1.16, 0.14, 0.15, 0, 1.664, -0.36)
+  for (let i = -2; i <= 2; i++) lights.panel('#ffedb1', 0.15, 0.09, i * 0.222, 1.67, -0.281, 0, Math.PI)
+  lights.panel(red, 0.62, 0.053, 0, 1.663, -0.439)
+
+  // Recessed, ribbed load bed with a deep blue tailgate and black rail caps.
+  body.block(black, 1.6, 0.09, 1.28, 0, 0.765, -1.36)
+  for (let i = -2; i <= 2; i++) body.panel(graphite, 0.065, 1.15, i * 0.25, 0.814, -1.38, Math.PI / 2)
+  body.block(blue, 1.84, 0.59, 0.17, 0, 0.747, -1.978)
+  body.block(black, 1.81, 0.05, 0.17, 0, 1.06, -1.978)
+  body.block(black, 0.38, 0.078, 0.035, 0, 0.915, -2.071)
+  body.shell(black, [0.275, 0.89, -2.16, -1.88, 0.085], [0.5, 0.98, -2.14, -1.865, 0.09])
+  body.panel(orange, 0.47, 0.145, 0, 0.404, -2.153, 0.089)
+
+  // Upright grille, skid lip, twin polished ram pipes and racing stripes.
+  body.shell(black, [0.295, 0.94, 1.85, 2.145, 0.08], [0.86, 0.97, 1.85, 2.11, 0.1], [1.02, 0.855, 1.86, 2.0, 0.055])
+  body.block(orange, 1.88, 0.076, 0.34, 0, 0.285, 2.032)
+  for (const y of [0.58, 0.68, 0.78]) body.block(graphite, 0.99, 0.048, 0.052, 0, y, 2.122)
+  body.block(graphite, 0.62, 0.11, 0.72, 0, 1.085, 1.32)
+  for (const s of sides) {
+    body.beam(blue, 0.124, [s * 0.78, 1.025, 0.796], [s * 0.666, 1.535, 0.43])
+    body.beam(blue, 0.145, [s * 0.78, 1.025, -0.67], [s * 0.66, 1.535, -0.54])
+    body.block(blue, 0.204, 0.325, 1.26, s * 0.827, 0.884, -1.357)
+    body.block(black, 0.19, 0.05, 1.24, s * 0.827, 1.06, -1.356)
+    body.block(black, 0.21, 0.13, 1.59, s * 0.902, 0.327, 0)
+    body.panel(orange, 1.05, 0.062, s * 1.011, 0.33, 0, 0, -s * Math.PI / 2)
+    body.panel(orange, 0.157, 0.93, s * 0.462, 1.044, 1.395, Math.PI / 2)
+    // Twin angular nines sit flush on the sloped door, readable on both sides.
+    for (const centre of [-0.14, 0.14]) {
+      const p = (u: number, y: number) => new Vector3(s * (0.865 + (y - 0.32) * 0.096 / 0.55), y, s * (centre + u))
+      body.ribbon(orange, [
+        [p(-0.105, 0.8), p(0.115, 0.8), p(0.115, 0.602), p(-0.105, 0.602)],
+        [p(-0.032, 0.734), p(0.04, 0.734), p(0.04, 0.667), p(-0.032, 0.667)],
+      ], false, true)
+      body.ribbon(orange, [[p(0.035, 0.602), p(0.115, 0.602)], [p(-0.064, 0.463), p(0.02, 0.463)]])
+    }
+    body.cylinder(chrome, 0.235, 0.685, 8, [s * 0.129, 1.19, 1.369], Math.PI / 2)
+    body.disc(rubber, 0.088, s * 0.129, 1.19, 1.714, Math.PI, 8)
+    lights.block(amber, 0.267, 0.134, 0.06, s * 0.7, 0.694, 2.118)
+    lights.block(red, 0.167, 0.337, 0.062, s * 0.778, 0.791, -2.065)
+  }
+}
+
+function sports(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
+  const pink = VEHICLES.sports.color
+  const axle = 1.34
+  const radius = 0.365
+  for (const s of sides) {
+    for (const z of [-axle, axle]) model.wheels.push(wheel(scene, model.root, 'sports', s * 0.849, z, radius, 0.403))
+  }
+
+  // Transverse sections, tail to nose. Lift the floor over the tyres and pinch in at the doors.
+  const sections = [
+    // z, half-width, sill, shoulder, crown
+    [-2.08, 0.89, 0.29, 0.75, 0.84],
+    [-1.81, 0.98, 0.31, 0.825, 0.91],
+    [-1.63, 0.99, 0.685, 0.84, 0.92],
+    [-1.34, 0.99, 0.766, 0.84, 0.915],
+    [-1.05, 0.98, 0.685, 0.815, 0.89],
+    [-0.88, 0.97, 0.28, 0.78, 0.85],
+    [-0.43, 0.873, 0.21, 0.69, 0.78],
+    [0.86, 0.94, 0.21, 0.71, 0.785],
+    [1.05, 0.98, 0.685, 0.766, 0.825],
+    [1.34, 0.99, 0.766, 0.787, 0.83],
+    [1.63, 0.971, 0.685, 0.708, 0.76],
+    [1.83, 0.94, 0.26, 0.57, 0.666],
+    [2.09, 0.825, 0.23, 0.42, 0.525],
+  ]
+  const hull = sections.map(([z, x, base, shoulder, top]) => [
+    new Vector3(x - 0.045, base, z), new Vector3(x, shoulder, z), new Vector3(x - 0.18, top, z),
+    new Vector3(-x + 0.18, top, z), new Vector3(-x, shoulder, z), new Vector3(-x + 0.045, base, z),
+  ])
+  body.ribbon(pink, hull, false, true)
+  for (const end of [hull[0], hull[hull.length - 1]]) {
+    body.ribbon(pink, [[end[0], end[1], end[2]], [end[5], end[4], end[3]]], end === hull[0])
+  }
+  body.block(black, 1.31, 0.49, 3.43, 0, 0.465, -0.05)
+  body.shell(black, [0.17, 0.92, 1.78, 2.18, 0.11], [0.255, 0.944, 1.772, 2.135, 0.13])
+  body.block(rubber, 1.17, 0.112, 0.05, 0, 0.321, 2.079)
+
+  // Dark canopy with long glass slopes, contrasting roof and painted A-pillars.
+  body.shell('#26223f', [0.743, 0.786, -1.639, 1.249, 0.21], [1.229, 0.596, -0.723, 0.215, 0.107])
+  body.shell(pink, [1.211, 0.62, -0.769, 0.268, 0.105], [1.269, 0.537, -0.685, 0.169, 0.083])
+  body.panel(black, 0.315, 0.84, 0, 1.273, -0.255, Math.PI / 2)
+  for (const section of [sections.slice(0, 4), sections.slice(8)]) {
+    body.ribbon(black, [-0.166, 0.166].map((x) => section.map(([z, , , , y]) => new Vector3(x, y + 0.004, z))))
+  }
+
+  // Recessed tail panel, diffuser and high-mounted aerofoil.
+  body.block(rubber, 1.739, 0.213, 0.078, 0, 0.643, -2.06)
+  lights.block(red, 1.642, 0.085, 0.028, 0, 0.642, -2.099)
+  body.block(black, 0.332, 0.552, 0.025, 0, 0.562, -2.073)
+  body.shell(black, [0.175, 0.838, -2.114, -1.783, 0.08], [0.395, 0.941, -2.13, -1.825, 0.092])
+  for (let i = -2; i <= 2; i++) body.block(rubber, 0.039, 0.181, 0.26, i * 0.17, 0.236, -2.04, -0.17)
+  body.block(black, 1.962, 0.074, 0.31, 0, 1.167, -1.863, 0.125)
+  body.block(pink, 1.957, 0.036, 0.06, 0, 1.198, -2.013, 0.125)
+  for (const s of sides) {
+    body.beam(pink, 0.077, [s * 0.728, 0.769, 1.076], [s * 0.559, 1.229, 0.181])
+    body.beam(pink, 0.114, [s * 0.763, 0.8, -1.311], [s * 0.566, 1.217, -0.625])
+    body.block(black, 0.096, 0.327, 0.162, s * 0.555, 1.026, -1.855, -0.346)
+    body.block(pink, 0.063, 0.204, 0.406, s * 0.976, 1.155, -1.869, 0.125)
+    body.block(black, 0.182, 0.098, 1.774, s * 0.894, 0.218, 0)
+    body.ribbon(rubber, [
+      [new Vector3(s * 0.973, 0.328, -0.841), new Vector3(s * 0.992, 0.733, -0.836)],
+      [new Vector3(s * 0.92, 0.28, -0.219), new Vector3(s * 0.911, 0.61, -0.485)],
+    ], s < 0)
+    body.beam(pink, 0.067, [s * 0.935, 0.271, -0.211], [s * 0.93, 0.65, -0.502])
+    body.disc(chrome, 0.104, s * 0.65, 0.295, -2.136, 0, 10)
+    body.disc(rubber, 0.077, s * 0.65, 0.295, -2.14, 0, 10)
+    lights.block('#ffecad', 0.495, 0.056, 0.106, s * 0.535, 0.551, 2.031, 0.49)
+    lights.panel('#ff8660', 0.36, 0.033, s * 0.575, 0.685, -2.115)
+  }
+}
+
+function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
+  const paint = VEHICLES.bike.color
+  const white = '#fff2cf'
+  const jacket = '#345ada'
+  const axle = 0.732
+  const radius = 0.315
+  model.wheels.push(wheel(scene, model.body, 'bike', 0, -axle, radius, 0.249))
+  model.wheels.push(wheel(scene, model.body, 'bike', 0, axle, radius, 0.185))
+
+  // Frame, belly pan, fuel tank and upswept seat cowl.
+  body.shell(black, [0.223, 0.136, -0.33, 0.29, 0.055], [0.635, 0.204, -0.4, 0.401, 0.079])
+  body.shell(paint, [0.188, 0.147, -0.24, 0.249, 0.05], [0.35, 0.219, -0.29, 0.347, 0.069],
+    [0.613, 0.228, 0.011, 0.429, 0.076], [0.816, 0.195, 0.176, 0.483, 0.064])
+  body.shell(paint, [0.608, 0.172, -0.195, 0.418, 0.097], [0.86, 0.217, -0.099, 0.374, 0.102],
+    [0.947, 0.135, 0.005, 0.31, 0.063])
+  body.shell(paint, [0.602, 0.125, -0.46, -0.077, 0.067], [0.747, 0.201, -0.896, -0.064, 0.085],
+    [0.864, 0.158, -0.967, -0.483, 0.064])
+  body.shell(black, [0.737, 0.189, -0.668, -0.021, 0.081], [0.825, 0.155, -0.611, -0.038, 0.066])
+  lights.block(red, 0.259, 0.066, 0.053, 0, 0.816, -0.938, -0.47)
+
+  // Front fairing, smoked screen and curved mudguard.
+  body.shell(paint, [0.703, 0.13, 0.39, 0.654, 0.047], [0.933, 0.25, 0.332, 0.795, 0.107],
+    [1.028, 0.214, 0.322, 0.673, 0.079])
+  body.shell('#303654', [1.012, 0.18, 0.344, 0.66, 0.068], [1.208, 0.13, 0.312, 0.432, 0.043])
+  lights.block('#fff3ac', 0.261, 0.082, 0.044, 0, 0.898, 0.78, 0.53)
+  const guard = (x: number, r: number) => Array.from({ length: 6 }, (_, i) => {
+    const a = (i - 3) * 0.34
+    return new Vector3(x, radius + r * Math.cos(a), axle + r * Math.sin(a))
+  })
+  body.ribbon(paint, [guard(-0.13, 0.339), guard(-0.082, 0.378), guard(0.082, 0.378), guard(0.13, 0.339)])
+  body.block(graphite, 0.753, 0.045, 0.047, 0, 1.017, 0.372)
+  body.block(chrome, 0.609, 0.046, 0.064, 0, 0.35, -0.222)
+
+  for (const s of sides) {
+    body.beam(graphite, 0.068, [s * 0.164, radius, -axle], [s * 0.162, 0.455, -0.115], 0.101)
+    body.beam(chrome, 0.054, [s * 0.139, radius, axle], [s * 0.139, 1.006, 0.43])
+    body.beam(black, 0.078, [s * 0.139, 0.302, axle], [s * 0.139, 0.515, 0.647])
+    body.beam(graphite, 0.074, [s * 0.187, 0.285, -0.07], [s * 0.205, 0.476, -0.535])
+    body.cylinder(chrome, 0.155, 0.45, 8, [s * 0.217, 0.519, -0.655], -1.265)
+    body.disc(rubber, 0.059, s * 0.217, 0.588, -0.874, 0, 8, 0.306)
+  }
+
+  // The little racer leans forward, gripping the tank with bent knees.
+  body.shell(black, [0.803, 0.159, -0.45, -0.131, 0.062], [0.965, 0.188, -0.414, -0.029, 0.078])
+  body.shell(jacket, [0.92, 0.18, -0.426, -0.038, 0.08], [1.205, 0.246, -0.234, 0.153, 0.092],
+    [1.305, 0.186, -0.142, 0.184, 0.072])
+  body.block(black, 0.242, 0.118, 0.209, 0, 1.31, 0.065)
+  for (const s of sides) {
+    body.beam('#292944', 0.155, [s * 0.126, 0.889, -0.279], [s * 0.244, 0.648, 0.067], 0.184)
+    body.beam(black, 0.127, [s * 0.244, 0.675, 0.062], [s * 0.249, 0.423, -0.217], 0.126)
+    body.block(rubber, 0.138, 0.137, 0.255, s * 0.245, 0.431, -0.147, 0.109)
+    body.block(paint, 0.142, 0.037, 0.234, s * 0.245, 0.387, -0.141, 0.109)
+    body.beam(jacket, 0.141, [s * 0.178, 1.221, -0.063], [s * 0.322, 1.043, 0.083], 0.149)
+    body.beam(white, 0.13, [s * 0.321, 1.052, 0.063], [s * 0.32, 1.023, 0.177])
+    body.beam(jacket, 0.116, [s * 0.318, 1.025, 0.155], [s * 0.316, 1.021, 0.338])
+    body.block(rubber, 0.136, 0.125, 0.131, s * 0.32, 1.025, 0.367)
+    body.beam(white, 0.046, [s * 0.149, 1.204, -0.235], [0, 1.088, -0.315])
+  }
+
+  // Oversized, chamfered helmet with a wraparound visor and a stripe over the crown.
+  body.shell(paint, [1.326, 0.171, -0.075, 0.35, 0.084], [1.417, 0.249, -0.138, 0.417, 0.122],
+    [1.645, 0.244, -0.135, 0.399, 0.123], [1.748, 0.155, -0.056, 0.318, 0.088])
+  body.shell('#181a34', [1.42, 0.246, 0.035, 0.426, 0.108], [1.477, 0.265, 0.008, 0.451, 0.124],
+    [1.607, 0.254, 0.018, 0.43, 0.119])
+  body.panel('#6d90c4', 0.227, 0.028, 0, 1.567, 0.442, -0.16, Math.PI)
+  body.ribbon(white, [-0.05, 0.05].map((x) => [
+    new Vector3(x, 1.415, -0.142), new Vector3(x, 1.646, -0.139), new Vector3(x, 1.752, -0.058),
+    new Vector3(x, 1.752, 0.319), new Vector3(x, 1.646, 0.406), new Vector3(x, 1.602, 0.41),
+  ]))
+  for (const s of sides) body.disc(graphite, 0.054, s * 0.267, 1.516, 0.122, -s * Math.PI / 2, 8)
+}
+
+export function buildVehicle(scene: Scene, kind: VehicleKind): VehicleModel {
   const root = new TransformNode('vehicle', scene)
-  const body = makeProp(scene, 'body', [[box(1.9, 0.7, 4.2, 0, 0.45), '#2f5be0'], [box(1.6, 0.55, 2, 0, 1.15, -0.3), '#ff8a1f']])
-  body.isVisible = true
+  const body = new TransformNode('body', scene)
   body.parent = root
-  const wheels = [-1, 1].flatMap((x) =>
-    [-1.35, 1.35].map((z) => {
-      const node = new TransformNode('wheelPivot', scene)
-      node.parent = root
-      node.position.set(x * 0.95, 0.42, z)
-      const w = MeshBuilder.CreateCylinder('wheel', { diameter: 0.84, height: 0.4, tessellation: 10 }, scene) as Mesh
-      w.rotation.z = Math.PI / 2
-      w.parent = node
-      return { node, radius: 0.42, front: z > 0 }
-    }),
-  )
-  return { root, body, wheels }
+  const model: VehicleModel = { root, body, wheels: [] }
+  const paint = parts(scene)
+  const lamps = parts(scene)
+  if (kind === 'sports') sports(scene, model, paint, lamps)
+  else if (kind === 'bike') bike(scene, model, paint, lamps)
+  else pickup(scene, model, paint, lamps)
+
+  const gloss = new StandardMaterial('paint', scene)
+  gloss.specularColor = new Color3(0.23, 0.23, 0.26)
+  gloss.specularPower = 32
+  paint.merge(kind, body, gloss)
+
+  const glow = new StandardMaterial('lamps', scene)
+  glow.disableLighting = true
+  glow.emissiveColor = Color3.White()
+  lamps.merge('lights', body, glow)
+  return model
 }

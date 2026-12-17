@@ -60,7 +60,7 @@ export class Car {
     this.model = buildVehicle(scene, kind)
     this.model.root.rotationQuaternion = new Quaternion()
 
-    const shadow = MeshBuilder.CreateDisc('carShadow', { radius: kind === 'bike' ? 1.1 : 1.8, tessellation: 16 }, scene)
+    const shadow = MeshBuilder.CreateDisc('carShadow', { radius: kind === 'bike' ? 0.65 : 1.8, tessellation: 16 }, scene)
     const mat = new StandardMaterial('shadowMat', scene)
     mat.diffuseColor = Color3.Black()
     mat.specularColor = Color3.Black()
@@ -70,7 +70,7 @@ export class Car {
     shadow.parent = this.model.root
     shadow.rotation.x = Math.PI / 2
     shadow.position.y = 0.05
-    shadow.scaling.y = kind === 'bike' ? 1.8 : 1.4
+    shadow.scaling.y = kind === 'bike' ? 2 : 1.4
     shadow.isPickable = false
   }
 
@@ -84,6 +84,13 @@ export class Car {
 
   update(dt: number, c: Controls, road: Road, limit: number) {
     const st = this.stats
+    const frame = road.frameAt(this.s)
+    if (frame.feature === 'boost' && Math.abs(this.d) < 5) this.boost = Math.max(this.boost, 16)
+    if (frame.feature === 'loop') {
+      // Walls keep you on the loop, and there's always enough speed to get round.
+      limit = HALF_WIDTH - 1.2
+      this.v = Math.max(this.v, 22)
+    }
     const onRoad = Math.abs(this.d) <= HALF_WIDTH + 0.3
     const top = st.topSpeed * (onRoad ? 1 : 0.5) + this.boost
     this.boost = Math.max(0, this.boost - 6 * dt)
@@ -113,7 +120,6 @@ export class Car {
     this.psi = wrap(this.psi + wrap(this.phi - this.psi) * (1 - Math.exp(-grip * dt)))
 
     // Move along the road frame.
-    const frame = road.frameAt(this.s)
     const k = frame.curvature
     const ds = (this.v * Math.cos(this.psi) * dt) / Math.max(0.3, 1 - k * this.d)
     this.s += ds

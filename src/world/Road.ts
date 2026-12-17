@@ -161,7 +161,8 @@ export class Strips {
   flat(d0: number, d1: number, h: number, color: Color3, dash?: [number, number]) {
     for (let i = 0; i < this.samples.length - 1; i++) {
       if (dash && Math.round(this.samples[i].s / STEP) % dash[1] >= dash[0]) continue
-      const n = this.samples[i].up
+      // Loops are lit as if flat so the underside of the curl doesn't go black.
+      const n = this.samples[i].feature === 'loop' ? Vector3.UpReadOnly : this.samples[i].up
       this.quad(this.point(i, d0, h), this.point(i + 1, d0, h), this.point(i + 1, d1, h), this.point(i, d1, h), n, color)
     }
   }
@@ -366,20 +367,27 @@ export class Road {
       const a = samples[i]
       const b = samples[i + 1]
       if (a.feature === 'boost') {
-        for (let j = 0; j < 3; j++) {
-          const t0 = j / 3
-          const t1 = (j + 0.6) / 3
-          const p = (t: number, d: number) => Vector3.Lerp(strips.point(i, d, 0.04), strips.point(i + 1, d, 0.04), t)
-          // forward-pointing chevron
-          strips.quad(p(t0, -4.5), p(t1, -4.5), p(t1 + 0.25, 0), p(t0 + 0.25, 0), a.up, j % 2 ? orange : yellow)
-          strips.quad(p(t0 + 0.25, 0), p(t1 + 0.25, 0), p(t1, 4.5), p(t0, 4.5), a.up, j % 2 ? orange : yellow)
-        }
+        // one forward-pointing chevron per sample, alternating colours
+        const p = (t: number, d: number) => Vector3.Lerp(strips.point(i, d, 0.04), strips.point(i + 1, d, 0.04), t)
+        const c = Math.round(a.s / this.step) % 2 ? orange : yellow
+        strips.quad(p(-0.3, -4.5), p(0.2, -4.5), p(0.9, 0), p(0.4, 0), a.up, c)
+        strips.quad(p(0.4, 0), p(0.9, 0), p(0.2, 4.5), p(-0.3, 4.5), a.up, c)
       }
       if (a.feature === 'loop' || b.feature === 'loop') {
         const c = Math.round(a.s / this.step) % 2 ? pink : white
         for (const side of [-1, 1] as const) {
           const d = side * hw
           strips.quad(strips.point(i, d, 0), strips.point(i + 1, d, 0), strips.point(i + 1, d, 1.4), strips.point(i, d, 1.4), a.right.scale(-side), c)
+        }
+      }
+    }
+    if (this.closed && section.index === 0) {
+      // Chequered start/finish line.
+      for (let j = 0; j < 14; j++) {
+        for (let row = 0; row < 2; row++) {
+          const d0 = -hw + j
+          const p = (t: number, d: number) => Vector3.Lerp(strips.point(0, d, 0.05), strips.point(1, d, 0.05), t)
+          strips.quad(p(row * 0.33, d0), p(row * 0.33 + 0.33, d0), p(row * 0.33 + 0.33, d0 + 1), p(row * 0.33, d0 + 1), samples[0].up, (j + row) % 2 ? white : hex('#2b2540'))
         }
       }
     }

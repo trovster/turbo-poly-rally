@@ -2,10 +2,11 @@ import { Engine, Scene } from '@babylonjs/core'
 import type { Environment } from '../world/Environment'
 import { City } from '../world/City'
 import { Countryside } from '../world/Countryside'
-import { Road } from '../world/Road'
+import { HALF_WIDTH, Road, type Sample } from '../world/Road'
 import { Car, type Controls } from './Car'
 import { ChaseCamera } from './ChaseCamera'
 import type { Input } from './Input'
+import { Sound } from './Sound'
 import type { VehicleKind } from './Vehicles'
 
 export type EnvKind = 'city' | 'countryside'
@@ -16,11 +17,20 @@ export interface GameOptions {
   seed?: number
   /** drive itself (attract mode / testing) */
   auto?: boolean
+  /** boost pads, power-ups and loop-the-loops */
+  crazy?: boolean
+  /** a designed closed circuit instead of the endless road */
+  circuit?: Sample[]
 }
 
 export interface Hud {
   speed: number // m/s
   distance: number // m
+  boosting: boolean
+  /** circuits only: current lap (1-based) and lap times in seconds */
+  lap?: number
+  lapTime?: number
+  bestLap?: number
 }
 
 /** Owns the Babylon engine, one scene per race, and the update loop. */
@@ -34,6 +44,7 @@ export class Game {
   chase?: ChaseCamera
   options?: GameOptions
   paused = false
+  sound?: Sound
   onHud?: (hud: Hud) => void
 
   constructor(canvas: HTMLCanvasElement, input: Input) {
@@ -52,7 +63,7 @@ export class Game {
     scene.skipPointerMovePicking = true
     const env = options.env === 'city' ? new City() : new Countryside()
     env.setup(scene)
-    this.road = new Road(scene, env, options.seed ?? Math.floor(Math.random() * 1e9))
+    this.road = new Road(scene, env, options.seed ?? Math.floor(Math.random() * 1e9), { crazy: options.crazy, circuit: options.circuit })
     this.car = new Car(scene, options.vehicle)
     this.chase = new ChaseCamera(scene, this.car)
     this.car.update(0, { steer: 0, throttle: 0, brake: 0 }, this.road, env.roadsideLimit)
@@ -60,9 +71,14 @@ export class Game {
     this.env = env
     this.scene = scene
     this.paused = false
+    this.lapInfo = {}
+    // Audio may only start from a user gesture; races (not the attract mode) are started by a tap.
+    if (!options.auto) this.sound ??= new Sound()
+    this.sound?.setActive(!options.auto)
   }
 
   stop() {
+    this.sound?.setActive(false)
     this.scene?.dispose()
     this.scene = this.road = this.car = this.env = this.chase = undefined
   }
@@ -70,6 +86,7 @@ export class Game {
   setPaused(paused: boolean) {
     this.paused = paused
     this.input.clear()
+    this.sound?.setActive(!paused && !this.options?.auto)
   }
 
   private controls(): Controls {
@@ -77,10 +94,52 @@ export class Game {
     if (this.options?.auto) {
       // Simple lane-keeping autopilot: aim for the left lane centre (UK roads).
       const steer = Math.max(-1, Math.min(1, -(car.d + 3.2) * 0.25 - car.phi * 2.5))
-      return { steer, throttle: car.speed < car.topSpeed * 0.8 ? 1 : 0, brake: 0 }
+      const bend = Math.max(Math.abs(this.road!.frameAt(car.s + 25).curvature), Math.abs(this.road!.frameAt(car.s + 50).curvature))
+      const safe = Math.min(car.topSpeed * 0.8, Math.sqrt(14 / Math.max(bend, 1e-4)))
+      return { steer, throttle: car.speed < safe ? 1 : 0, brake: car.speed > safe + 4 ? 1 : 0 }
     }
     return { steer: this.input.steer, throttle: this.input.throttle, brake: this.input.brake }
   }
+
+  private spin = 0
+  private lapInfo: { lap?: number; lapTime?: number; bestLap?: number } = {}
+
+  /** Spin power-ups and collect any the car drives through. */
+  private collect(dt: number) {
+    const car = this.car!
+    this.spin += dt * 2.5
+    for (const p of this.road!.pickups()) {
+      if (p.taken) continue
+      p.node.rotation.y = this.spin
+      if (p.node.position.subtract(car.position).lengthSquared() < 2.6 * 2.6) {
+        p.taken = true
+        p.node.setEnabled(false)
+        car.boost = Math.max(car.boost, 20)
+        this.sound?.chime()
+        this.onPickup?.()
+      }
+    }
+  }
+
+  /** Lap counting on closed circuits. */
+  private laps(dt: number) {
+    const road = this.road!
+    if (!road.closed) return
+    const info = this.lapInfo
+    const lap = Math.max(1, Math.floor(this.car!.s / road.length) + 1)
+    info.lapTime = (info.lapTime ?? 0) + dt
+    if (info.lap !== undefined && lap > info.lap) {
+      info.bestLap = Math.min(info.bestLap ?? Infinity, info.lapTime)
+      info.lapTime = 0
+      for (const p of road.pickups()) {
+        p.taken = false
+        p.node.setEnabled(true)
+      }
+    }
+    info.lap = Math.max(info.lap ?? 1, lap)
+  }
+
+  onPickup?: () => void
 
   private frame() {
     const { scene, car, road, env, chase } = this
@@ -88,11 +147,19 @@ export class Game {
     const dt = Math.min(this.engine.getDeltaTime() / 1000, 1 / 20)
     if (!this.paused) {
       this.input.update(dt)
-      car.update(dt, this.controls(), road, env.roadsideLimit)
+      const controls = this.controls()
+      const wasBoosting = car.boost > 0
+      car.update(dt, controls, road, env.roadsideLimit)
+      if (!wasBoosting && car.boost > 0) this.sound?.chime()
+      if (!this.options?.auto) {
+        this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike')
+      }
       road.update(car.s)
       env.update(car.position)
+      this.collect(dt)
       chase.update(car, dt)
-      this.onHud?.({ speed: car.speed, distance: car.distance })
+      this.laps(dt)
+      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, ...this.lapInfo })
     }
     scene.render()
   }
