@@ -1,0 +1,166 @@
+import { Color3, MeshBuilder, Quaternion, Scene, StandardMaterial, Vector3 } from '@babylonjs/core'
+import type { Road } from '../world/Road'
+import { HALF_WIDTH } from '../world/Road'
+import { type VehicleKind, type VehicleModel, buildVehicle } from './Vehicles'
+
+export interface Controls {
+  steer: number
+  throttle: number
+  brake: number
+}
+
+interface Stats {
+  topSpeed: number // m/s
+  accel: number // m/s²
+  brake: number
+  steer: number // max yaw rate, rad/s
+  grip: number // how quickly the slide direction catches up with where the car points
+  lean: number // visual body roll factor
+}
+
+// Tuned by feel: arcade, forgiving, easy to recover.
+export const STATS: Record<VehicleKind, Stats> = {
+  sports: { topSpeed: 52, accel: 15, brake: 30, steer: 1.6, grip: 6, lean: 0.05 },
+  pickup: { topSpeed: 42, accel: 11, brake: 24, steer: 1.35, grip: 3.5, lean: 0.09 },
+  bike: { topSpeed: 47, accel: 17, brake: 28, steer: 1.9, grip: 7, lean: -1 },
+}
+
+const REVERSE = 8
+const ASSIST = 0.5 // gentle self-straightening when not steering, on the road
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x))
+
+/**
+ * Arcade car driven in road-relative coordinates:
+ * s = distance along the centre line, d = lateral offset (+ right),
+ * phi = facing relative to the road, psi = travel direction relative to the road.
+ */
+export class Car {
+  kind: VehicleKind
+  stats: Stats
+  model: VehicleModel
+  s = 6
+  d = -3.2
+  phi = 0
+  psi = 0
+  v = 0
+  steerInput = 0
+  /** extra speed from boost pads, decays over time */
+  boost = 0
+  distance = 0
+  position = new Vector3()
+  forward = new Vector3(0, 0, 1)
+  up = new Vector3(0, 1, 0)
+  private roll = 0
+
+  constructor(scene: Scene, kind: VehicleKind) {
+    this.kind = kind
+    this.stats = STATS[kind]
+    this.model = buildVehicle(scene, kind)
+    this.model.root.rotationQuaternion = new Quaternion()
+
+    const shadow = MeshBuilder.CreateDisc('carShadow', { radius: kind === 'bike' ? 1.1 : 1.8, tessellation: 16 }, scene)
+    const mat = new StandardMaterial('shadowMat', scene)
+    mat.diffuseColor = Color3.Black()
+    mat.specularColor = Color3.Black()
+    mat.alpha = 0.35
+    mat.disableLighting = true
+    shadow.material = mat
+    shadow.parent = this.model.root
+    shadow.rotation.x = Math.PI / 2
+    shadow.position.y = 0.05
+    shadow.scaling.y = kind === 'bike' ? 1.8 : 1.4
+    shadow.isPickable = false
+  }
+
+  get speed() {
+    return Math.abs(this.v)
+  }
+
+  get topSpeed() {
+    return this.stats.topSpeed
+  }
+
+  update(dt: number, c: Controls, road: Road, limit: number) {
+    const st = this.stats
+    const onRoad = Math.abs(this.d) <= HALF_WIDTH + 0.3
+    const top = st.topSpeed * (onRoad ? 1 : 0.5) + this.boost
+    this.boost = Math.max(0, this.boost - 6 * dt)
+    this.steerInput = c.steer
+
+    // Throttle, brake, reverse and drag.
+    if (c.throttle && this.v >= -0.5) {
+      this.v += st.accel * Math.max(0, 1 - this.v / top) * dt * (this.boost > 0 ? 2.5 : 1)
+    } else if (c.brake) {
+      if (this.v > 0.5) this.v -= st.brake * dt
+      else this.v = Math.max(this.v - st.accel * 0.5 * dt, -REVERSE)
+    } else if (c.throttle) {
+      this.v = Math.min(0, this.v + st.brake * dt) // throttle while reversing acts as a brake
+    } else {
+      this.v -= Math.sign(this.v) * Math.min(Math.abs(this.v), (onRoad ? 2.5 : 8) * dt)
+    }
+    if (this.v > top) this.v = Math.max(top, this.v - (onRoad ? 8 : 25) * dt)
+
+    // Steering: none when stationary, a little less at top speed, inverted when reversing.
+    const speedFactor = clamp(Math.abs(this.v) / 6, 0, 1) * (1 - 0.35 * clamp(this.v / st.topSpeed, 0, 1))
+    const yawRate = c.steer * st.steer * speedFactor * Math.sign(this.v || 1)
+    this.phi = wrap(this.phi + yawRate * dt)
+    if (c.steer === 0 && onRoad && this.v > 3) this.phi -= this.phi * ASSIST * dt
+
+    // Sideways grip: travel direction gradually catches up with facing (a gentle drift).
+    const grip = onRoad ? st.grip : st.grip * 0.6
+    this.psi = wrap(this.psi + wrap(this.phi - this.psi) * (1 - Math.exp(-grip * dt)))
+
+    // Move along the road frame.
+    const frame = road.frameAt(this.s)
+    const k = frame.curvature
+    const ds = (this.v * Math.cos(this.psi) * dt) / Math.max(0.3, 1 - k * this.d)
+    this.s += ds
+    this.d += this.v * Math.sin(this.psi) * dt
+    this.phi = wrap(this.phi - k * ds)
+    this.psi = wrap(this.psi - k * ds)
+    this.distance += Math.max(0, ds)
+
+    // Soft roadside barrier: slide along it, scrub speed, turn the car back to parallel.
+    if (Math.abs(this.d) > limit) {
+      this.d = Math.sign(this.d) * limit
+      if (Math.sign(Math.sin(this.psi) * this.v) === Math.sign(this.d)) {
+        this.v *= Math.abs(Math.cos(this.psi)) * 0.97
+        this.psi = Math.cos(this.psi) >= 0 ? 0 : Math.PI
+        this.phi *= 0.6
+      }
+    }
+    const back = road.minS + 8
+    if (this.s < back) {
+      this.s = back
+      this.v = Math.max(0, this.v)
+    }
+
+    this.place(road, dt, yawRate)
+  }
+
+  private place(road: Road, dt: number, yawRate: number) {
+    const f = road.frameAt(this.s)
+    this.up.copyFrom(f.up)
+    this.position.copyFrom(f.pos).addInPlace(f.right.scale(this.d))
+    const fwd = f.tangent.scale(Math.cos(this.phi)).addInPlace(f.right.scale(Math.sin(this.phi)))
+    this.forward.copyFrom(fwd)
+    const right = Vector3.Cross(f.up, fwd)
+    const root = this.model.root
+    root.position.copyFrom(this.position)
+    Quaternion.RotationQuaternionFromAxisToRef(right, f.up, fwd, root.rotationQuaternion!)
+
+    // Visual body roll (bike leans into turns), pitch under acceleration, wheel spin and steer.
+    const lateral = this.v * yawRate
+    const targetRoll = this.stats.lean < 0 ? clamp(Math.atan(lateral / 9.8), -0.7, 0.7) * -1 : clamp(lateral * this.stats.lean * 0.1, -0.12, 0.12)
+    const ease = 1 - Math.exp(-8 * dt)
+    this.roll += (targetRoll - this.roll) * ease
+    this.model.body.rotation.z = this.roll
+    this.model.body.rotation.x += (clamp(-this.v * 0.0015, -0.05, 0.05) - this.model.body.rotation.x) * ease
+    for (const w of this.model.wheels) {
+      w.node.rotation.x += (this.v / w.radius) * dt
+      if (w.front) w.node.rotation.y = this.steerInput * 0.4
+    }
+  }
+}

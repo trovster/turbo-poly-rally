@@ -1,0 +1,259 @@
+import { Color3, Mesh, Scene, StandardMaterial, TransformNode, Vector3, VertexData } from '@babylonjs/core'
+import type { Environment } from './Environment'
+
+export const HALF_WIDTH = 7
+export const STEP = 3
+const PER_SECTION = 40 // 120 m per section
+const AHEAD = 6
+const BEHIND = 2
+
+/** mulberry32: small seeded PRNG so a road can be reproduced from its seed. */
+export function rng(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+export interface Sample {
+  s: number
+  pos: Vector3
+  tangent: Vector3
+  right: Vector3
+  up: Vector3
+  /** horizontal curvature, positive = bending right */
+  curvature: number
+  /** optional marker for special pieces (boost pads, loops) */
+  feature?: string
+}
+
+export interface Section {
+  index: number
+  samples: Sample[]
+  root: TransformNode
+  rand: () => number
+  /** for road.isClear() checks when placing props */
+  road: Road
+}
+
+/** Produces the centre line one step at a time. */
+export interface TrackSource {
+  next(): { yaw: number; pitch: number; curvature: number; lateral: number; feature?: string }
+}
+
+/** Endless gentle bends; heading is kept within ±~50° of +Z so the road never folds back on itself. */
+export class RandomTrack implements TrackSource {
+  yaw = 0
+  k = 0
+  target = 0
+  left = 150
+  rand: () => number
+  constructor(rand: () => number) {
+    this.rand = rand
+  }
+  next() {
+    this.left -= STEP
+    if (this.left <= 0) {
+      const r = this.rand
+      this.left = 40 + r() * 140
+      const sign = this.yaw > 0.45 ? -1 : this.yaw < -0.45 ? 1 : r() < 0.5 ? -1 : 1
+      this.target = r() < 0.3 && Math.abs(this.yaw) < 0.45 ? 0 : sign * (1 / 260 + r() * (1 / 85 - 1 / 260))
+    }
+    if (Math.abs(this.yaw) > 0.85) this.target = -Math.sign(this.yaw) / 90
+    const maxDk = STEP / 3200
+    this.k += Math.max(-maxDk, Math.min(maxDk, this.target - this.k))
+    this.yaw += this.k * STEP
+    return { yaw: this.yaw, pitch: 0, curvature: this.k, lateral: 0 }
+  }
+}
+
+/** Builds one vertex-coloured mesh out of strips laid along a section's samples. */
+export class Strips {
+  samples: Sample[]
+  positions: number[] = []
+  normals: number[] = []
+  colors: number[] = []
+  indices: number[] = []
+  constructor(samples: Sample[]) {
+    this.samples = samples
+  }
+
+  point(i: number, d: number, h: number): Vector3 {
+    const p = this.samples[i]
+    return p.pos.add(p.right.scale(d)).addInPlace(p.up.scale(h))
+  }
+
+  quad(a: Vector3, b: Vector3, c: Vector3, e: Vector3, n: Vector3, color: Color3) {
+    const base = this.positions.length / 3
+    for (const v of [a, b, c, e]) {
+      this.positions.push(v.x, v.y, v.z)
+      this.normals.push(n.x, n.y, n.z)
+      this.colors.push(color.r, color.g, color.b, 1)
+    }
+    this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+  }
+
+  /** Flat band from lateral offset d0 to d1 at height h. dash = [on, period] in samples. */
+  flat(d0: number, d1: number, h: number, color: Color3, dash?: [number, number]) {
+    for (let i = 0; i < this.samples.length - 1; i++) {
+      if (dash && Math.round(this.samples[i].s / STEP) % dash[1] >= dash[0]) continue
+      const n = this.samples[i].up
+      this.quad(this.point(i, d0, h), this.point(i + 1, d0, h), this.point(i + 1, d1, h), this.point(i, d1, h), n, color)
+    }
+  }
+
+  /** Vertical face at lateral offset d, facing outward (+1 = towards +right). */
+  wall(d: number, h0: number, h1: number, color: Color3, facing: 1 | -1) {
+    for (let i = 0; i < this.samples.length - 1; i++) {
+      const n = this.samples[i].right.scale(facing)
+      this.quad(this.point(i, d, h0), this.point(i + 1, d, h0), this.point(i + 1, d, h1), this.point(i, d, h1), n, color)
+    }
+  }
+
+  /** Raised box strip (kerb, wall, pavement edge): top plus both sides. */
+  box(d0: number, d1: number, h0: number, h1: number, color: Color3, sideColor = color) {
+    this.flat(d0, d1, h1, color)
+    this.wall(d0, h0, h1, sideColor, -1)
+    this.wall(d1, h0, h1, sideColor, 1)
+  }
+
+  build(name: string, scene: Scene, material: StandardMaterial, parent: TransformNode): Mesh {
+    const mesh = new Mesh(name, scene)
+    const vd = new VertexData()
+    vd.positions = this.positions
+    vd.normals = this.normals
+    vd.colors = this.colors
+    vd.indices = this.indices
+    vd.applyToMesh(mesh)
+    mesh.material = material
+    mesh.parent = parent
+    mesh.isPickable = false
+    mesh.freezeWorldMatrix()
+    return mesh
+  }
+}
+
+export class Road {
+  scene: Scene
+  env: Environment
+  source: TrackSource
+  seed: number
+  samples: Sample[] = []
+  base = 0 // global index of samples[0]
+  sections = new Map<number, Section>()
+  material: StandardMaterial
+  private pos = Vector3.Zero()
+
+  constructor(scene: Scene, env: Environment, seed: number, source?: TrackSource) {
+    this.scene = scene
+    this.env = env
+    this.seed = seed
+    this.source = source ?? new RandomTrack(rng(seed))
+    this.material = new StandardMaterial('roadMat', scene)
+    this.material.specularColor = Color3.Black()
+    this.material.backFaceCulling = false
+    this.material.freeze()
+    this.generate(PER_SECTION * (AHEAD + 2))
+    this.update(0)
+  }
+
+  private generate(count: number) {
+    for (let n = 0; n < count; n++) {
+      const g = this.samples.length ? this.source.next() : { yaw: 0, pitch: 0, curvature: 0, lateral: 0, feature: undefined }
+      const cp = Math.cos(g.pitch)
+      const tangent = new Vector3(Math.sin(g.yaw) * cp, Math.sin(g.pitch), Math.cos(g.yaw) * cp)
+      const right = new Vector3(Math.cos(g.yaw), 0, -Math.sin(g.yaw))
+      const up = Vector3.Cross(tangent, right).normalize()
+      const last = this.samples[this.samples.length - 1]
+      if (last) this.pos.addInPlace(last.tangent.add(tangent).scale(STEP / 2)).addInPlace(right.scale(g.lateral))
+      const s = last ? last.s + STEP : 0
+      this.samples.push({ s, pos: this.pos.clone(), tangent, right, up, curvature: g.curvature, feature: g.feature })
+    }
+  }
+
+  get minS() {
+    return this.samples[0].s
+  }
+
+  sample(globalIndex: number): Sample {
+    return this.samples[Math.max(0, Math.min(this.samples.length - 1, globalIndex - this.base))]
+  }
+
+  /** Interpolated road frame at distance s along the centre line. */
+  frameAt(s: number) {
+    const f = s / STEP
+    const i = Math.floor(f)
+    const a = this.sample(i)
+    const b = this.sample(i + 1)
+    const t = Math.max(0, Math.min(1, f - i))
+    const tangent = Vector3.Lerp(a.tangent, b.tangent, t).normalize()
+    const right = Vector3.Lerp(a.right, b.right, t).normalize()
+    return {
+      pos: Vector3.Lerp(a.pos, b.pos, t),
+      tangent,
+      right,
+      up: Vector3.Cross(tangent, right).normalize(),
+      curvature: a.curvature + (b.curvature - a.curvature) * t,
+      feature: t < 0.5 ? a.feature : b.feature,
+    }
+  }
+
+  /** True if a circle of `radius` at world (x, z) stays clear of the road surface (plus margin). */
+  isClear(x: number, z: number, radius: number, margin = 1.5) {
+    const limit = HALF_WIDTH + margin + radius
+    const l2 = limit * limit
+    for (const p of this.samples) {
+      const dx = p.pos.x - x
+      const dz = p.pos.z - z
+      if (dx * dx + dz * dz < l2) return false
+    }
+    return true
+  }
+
+  /** Keep sections around the car's distance s; dispose those well behind. */
+  update(s: number) {
+    const current = Math.floor(s / (STEP * PER_SECTION))
+    const needSamples = (current + AHEAD + 2) * PER_SECTION + 1
+    if (this.base + this.samples.length < needSamples) this.generate(needSamples - this.base - this.samples.length)
+    for (let k = Math.max(0, current - BEHIND); k <= current + AHEAD; k++) {
+      if (!this.sections.has(k)) this.build(k)
+    }
+    for (const [k, section] of this.sections) {
+      if (k < current - BEHIND) {
+        section.root.dispose()
+        this.sections.delete(k)
+      }
+    }
+    const keepFrom = Math.max(0, current - BEHIND) * PER_SECTION
+    if (keepFrom > this.base) {
+      this.samples.splice(0, keepFrom - this.base)
+      this.base = keepFrom
+    }
+  }
+
+  private build(k: number) {
+    const start = k * PER_SECTION
+    const samples: Sample[] = []
+    for (let i = start; i <= start + PER_SECTION; i++) samples.push(this.sample(i))
+    const root = new TransformNode('section' + k, this.scene)
+    const section: Section = { index: k, samples, root, rand: rng(this.seed * 7919 + k), road: this }
+    const strips = new Strips(samples)
+    const { asphalt, lines } = this.env.road
+    const hw = HALF_WIDTH
+    strips.flat(-hw, hw, 0, asphalt)
+    strips.flat(-hw + 0.4, -hw + 0.7, 0.03, lines)
+    strips.flat(hw - 0.7, hw - 0.4, 0.03, lines)
+    strips.flat(-0.15, 0.15, 0.03, lines, [1, 3])
+    this.env.decorate(section, strips)
+    strips.build('road' + k, this.scene, this.material, root)
+    this.sections.set(k, section)
+  }
+
+  dispose() {
+    for (const section of this.sections.values()) section.root.dispose()
+    this.sections.clear()
+    this.material.dispose()
+  }
+}
