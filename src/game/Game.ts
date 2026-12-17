@@ -27,6 +27,8 @@ export interface Hud {
   speed: number // m/s
   distance: number // m
   boosting: boolean
+  /** facing backwards; the car is put back automatically after a few seconds */
+  wrongWay: boolean
   /** circuits only: current lap (1-based) and lap times in seconds */
   lap?: number
   lapTime?: number
@@ -141,6 +143,27 @@ export class Game {
 
   onPickup?: () => void
 
+  private stuck = 0
+
+  /** Put the car back in the left lane, facing forward. */
+  respawn() {
+    const car = this.car!
+    car.d = -3.2
+    car.phi = car.psi = 0
+    car.v = Math.max(car.v, 0) * 0.3
+    this.stuck = 0
+  }
+
+  /** Small children get lost: recover automatically if wrong way round or stuck for a while. */
+  private recover(dt: number, throttle: number) {
+    const car = this.car!
+    const wrongWay = Math.abs(car.phi) > 2 && car.speed > 1
+    const stuck = car.speed < 2 && throttle > 0
+    this.stuck = wrongWay || stuck || Math.abs(car.phi) > 2 ? this.stuck + dt : 0
+    if (this.stuck > 4) this.respawn()
+    return Math.abs(car.phi) > 2
+  }
+
   private frame() {
     const { scene, car, road, env, chase } = this
     if (!scene || !car || !road || !env || !chase) return
@@ -151,6 +174,7 @@ export class Game {
       const wasBoosting = car.boost > 0
       car.update(dt, controls, road, env.roadsideLimit)
       if (!wasBoosting && car.boost > 0) this.sound?.chime()
+      const wrongWay = this.recover(dt, controls.throttle)
       if (!this.options?.auto) {
         this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike')
       }
@@ -159,7 +183,7 @@ export class Game {
       this.collect(dt)
       chase.update(car, dt)
       this.laps(dt)
-      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, ...this.lapInfo })
+      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo })
     }
     scene.render()
   }

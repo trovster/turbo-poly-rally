@@ -132,9 +132,10 @@ export class Car {
     if (Math.abs(this.d) > limit) {
       this.d = Math.sign(this.d) * limit
       if (Math.sign(Math.sin(this.psi) * this.v) === Math.sign(this.d)) {
-        this.v *= Math.abs(Math.cos(this.psi)) * 0.97
+        // Lose only the into-the-barrier part of the speed, then carry on parallel to it.
+        this.v *= Math.abs(Math.cos(this.psi)) * (1 - 0.8 * dt)
         this.psi = Math.cos(this.psi) >= 0 ? 0 : Math.PI
-        this.phi *= 0.6
+        this.phi = Math.cos(this.phi) >= 0 ? 0 : Math.PI
       }
     }
     const back = road.minS + 8
