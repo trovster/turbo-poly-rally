@@ -3,7 +3,7 @@ import { type Environment, hex, makeProp, place } from './Environment'
 
 export const HALF_WIDTH = 7
 export const STEP = 3
-const PER_SECTION = 40 // 120 m per section
+export const PER_SECTION = 40 // 120 m per section
 const AHEAD = 6
 const BEHIND = 2
 
