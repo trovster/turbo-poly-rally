@@ -537,6 +537,10 @@ export class UI {
       b.setAttribute('aria-label', c.muted ? 'Enable sounds' : 'Mute sounds')
     })
     document.body.classList.toggle('tilt', c.tilt)
+    // Tilt frees the left thumb: horn/lights go up into the top-left HUD column.
+    const extras = $(this.root, '.extras')
+    const home = c.tilt ? $(this.root, '.tl') : $(this.root, '.touch')
+    if (extras.parentElement !== home) c.tilt ? home.append(extras) : home.prepend(extras)
     const mine = savedTrack(c.crazy)
     if ((c.track === 'mine' && !mine) || (c.track !== 'mine' && c.track !== 'random' && !PRESETS[Number(c.track)])) c.track = '0'
     if (this.preview?.seed !== this.seed) this.preview = { seed: this.seed, cells: randomCells(this.seed, false) }

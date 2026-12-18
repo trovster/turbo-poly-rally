@@ -1405,8 +1405,32 @@ body.keys kbd {
 body.tilt .steer {
   display: none;
 }
+/* tilt: no steering buttons. Horn/lights join the top-left HUD column (moved there by UI.ts),
+   brake + handbrake sit bottom-left, the accelerator stays bottom-right. */
+body.tilt {
+  --bw: 104px;
+}
 body.tilt .extras {
-  bottom: calc(var(--sab) + 40px);
+  position: static;
+}
+body.tilt .pedals {
+  display: contents;
+}
+body.tilt .pedal.gas,
+body.tilt .pedal.brake,
+body.tilt .round.hbrake {
+  position: absolute;
+  bottom: calc(var(--sab) + 22px);
+  margin: 0;
+}
+body.tilt .pedal.gas {
+  right: calc(var(--sar) + 28px);
+}
+body.tilt .pedal.brake {
+  left: calc(var(--sal) + 28px);
+}
+body.tilt .round.hbrake {
+  left: calc(var(--sal) + 28px + var(--bw) + 18px);
 }
 .pedal.brake {
   width: 104px;
@@ -2455,8 +2479,22 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
   .extras .lights[aria-pressed='true'] {
     box-shadow: 0 4px 0 #8a5c0a, 0 7px 12px #1d124088, inset 0 2px 0 #ffffff77;
   }
-  body.tilt .extras {
-    bottom: calc(var(--sab) + 16px);
+  body.tilt {
+    --bw: 72px;
+  }
+  body.tilt .pedal.gas,
+  body.tilt .pedal.brake,
+  body.tilt .round.hbrake {
+    bottom: calc(var(--sab) + 12px);
+  }
+  body.tilt .pedal.gas {
+    right: calc(var(--sar) + 20px);
+  }
+  body.tilt .pedal.brake {
+    left: calc(var(--sal) + 20px);
+  }
+  body.tilt .round.hbrake {
+    left: calc(var(--sal) + 20px + var(--bw) + 12px);
   }
 
   /* HUD */
