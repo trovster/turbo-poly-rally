@@ -406,6 +406,7 @@ export class UI {
       if ((e.target as HTMLElement).closest('button:not([data-c])')) this.game.ensureSound().click()
     })
 
+    addEventListener('resize', () => this.fit())
     document.addEventListener('visibilitychange', () => document.hidden && this.pause())
     matchMedia('(orientation: portrait)').addEventListener('change', (e) => e.matches && this.pause())
     addEventListener('keydown', (e) => {
@@ -494,6 +495,13 @@ export class UI {
     next.innerHTML = last ? 'Start!' : 'Next &#8250;'
     next.classList.toggle('go', last)
     this.syncShowroom()
+    this.fit()
+  }
+
+  /** The fade behind the step bar and footer is only wanted while the step actually scrolls. */
+  private fit() {
+    const body = $(this.root, '.m-body')
+    this.menu.classList.toggle('scrolls', body.scrollHeight > body.clientHeight + 1)
   }
 
   private next() {
@@ -567,6 +575,7 @@ export class UI {
       options: [c.mode === 'race' ? `${c.laps} laps` : '', icons].filter(Boolean).join(' ') || 'Normal',
     }
     this.root.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => (b.innerHTML = picked[b.dataset.v as Step]))
+    this.fit()
   }
 
   private setState(s: State) {

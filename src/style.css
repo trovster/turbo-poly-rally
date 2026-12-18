@@ -102,6 +102,7 @@ body.touch[data-state='race'] #ui > .touch {
 .menu::before,
 .menu::after {
   content: '';
+  display: none; /* only while the step scrolls under the nav / footer (.scrolls, set in UI.fit) */
   position: absolute;
   left: 0;
   right: 0;
@@ -117,6 +118,10 @@ body.touch[data-state='race'] #ui > .touch {
   bottom: 0;
   height: calc(var(--bot) + 26px);
   background: linear-gradient(#3b2a6b00, #3b2a6bf2 52px);
+}
+.menu.scrolls::before,
+.menu.scrolls::after {
+  display: block;
 }
 .steps,
 .m-foot,
@@ -486,7 +491,7 @@ h1 {
 }
 .lapset {
   display: flex;
-  gap: 8px;
+  gap: 16px;
 }
 .lbl {
   color: var(--cream);
@@ -494,7 +499,7 @@ h1 {
   font-size: 20px;
 }
 .lapset .lapchip {
-  --lap-size: clamp(44px, 5vw, 54px);
+  --lap-size: clamp(38px, 4.4vw, 46px);
   display: grid;
   place-items: center;
   flex: 0 0 var(--lap-size);
@@ -505,7 +510,7 @@ h1 {
   padding: 0;
   border-radius: 50%;
   line-height: 1;
-  font-size: 24px;
+  font-size: 21px;
   opacity: 0.85;
 }
 .lapchip[aria-pressed='true'] {
@@ -621,6 +626,8 @@ h1 {
 .toggle b {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 19px;
   line-height: 1.1;
   white-space: nowrap;
@@ -666,6 +673,25 @@ h1 {
 /* tilt is for touch screens only */
 body:not(.touch) .toggle[data-opt='tilt'] {
   display: none;
+}
+/* tablets: four across needs a tighter pill */
+@media (max-width: 1100px) {
+  .toggle {
+    gap: 8px;
+    padding: 6px 10px 6px 12px;
+  }
+  .toggle b {
+    font-size: 16px;
+  }
+  .toggle .ti {
+    font-size: 24px;
+  }
+  .sw {
+    width: 46px;
+  }
+  .toggle[aria-pressed='true'] .sw i {
+    transform: translateX(14px);
+  }
 }
 .toast {
   position: fixed;
@@ -2298,17 +2324,18 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
   }
   .toggle {
     min-height: 42px;
-    gap: 8px;
-    padding: 4px 10px;
+    gap: 6px;
+    padding: 4px 8px 4px 12px;
   }
   .toggle b {
-    font-size: 15px;
+    font-size: 14px;
   }
+  /* no room for icons on phones: the names were running under the switches */
   .toggle .ti {
-    font-size: 22px;
+    display: none;
   }
   .sw {
-    width: 42px;
+    width: 38px;
     height: 26px;
     padding: 3px;
   }
@@ -2317,7 +2344,7 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
     height: 20px;
   }
   .toggle[aria-pressed='true'] .sw i {
-    transform: translateX(16px);
+    transform: translateX(12px);
   }
   .menu[data-mode='race'] .laps {
     gap: 8px;
@@ -2327,11 +2354,11 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
     font-size: 14px;
   }
   .lapset {
-    gap: 4px;
+    gap: 12px;
   }
   .lapset .lapchip {
-    --lap-size: 34px;
-    font-size: 17px;
+    --lap-size: 30px;
+    font-size: 15px;
   }
   .trk {
     min-height: 62px;
