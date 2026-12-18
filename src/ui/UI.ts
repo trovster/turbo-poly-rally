@@ -110,11 +110,15 @@ const stripes = (n: number) =>
 
 /** The "(P)" handbrake symbol. */
 const handbrakeIcon = `<svg viewBox="0 0 48 48"><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M13 9a19 19 0 0 0 0 30M35 9a19 19 0 0 1 0 30"/></g><text x="24" y="32" text-anchor="middle" font-size="24" font-weight="900" fill="#fff" font-family="system-ui,sans-serif">P</text></svg>`
-/** Speaker with sound waves. */
-const hornIcon = `<svg viewBox="0 0 48 48"><path d="M7 19h7l13-9v28l-13-9H7z" fill="#fff"/><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M33 18a8 8 0 0 1 0 12M38 13a15 15 0 0 1 0 22"/></g></svg>`
+/** Speaker with sound waves (the Sound on/off toggle). */
+const soundIcon = `<svg viewBox="0 0 48 48"><path d="M7 19h7l13-9v28l-13-9H7z" fill="#fff"/><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M33 18a8 8 0 0 1 0 12M38 13a15 15 0 0 1 0 22"/></g></svg>`
+/** Horn: a flared bell with a grip and straight blast lines (not the speaker). */
+const hornIcon = `<svg viewBox="0 0 48 48"><path d="M5 19h9l15-8v26l-15-8H5z" fill="#fff"/><rect x="12" y="29" width="7" height="11" rx="2" fill="#fff"/><g stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M35 12v24M40 8l3-3M40 40l3 3M41 24h4"/></g></svg>`
 const soundOffIcon = `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 19h7l13-9v28l-13-9H7z" fill="currentColor"/><path d="m34 18 10 12m0-12L34 30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>`
-/** Headlamp with beams (the main-beam symbol). */
-const flashIcon = `<svg viewBox="0 0 48 48"><path d="M24 11c9 0 16 5 16 13s-7 13-16 13z" fill="#fff"/><g stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M6 15h12M6 22h12M6 29h12M6 36h12"/></g></svg>`
+/** Headlamp with level beams: the headlights toggle. */
+const lightsIcon = `<svg viewBox="0 0 48 48"><path d="M24 11c9 0 16 5 16 13s-7 13-16 13z" fill="currentColor"/><g stroke="currentColor" stroke-width="4" stroke-linecap="round"><path d="M6 15h12M6 22h12M6 29h12M6 36h12"/></g></svg>`
+/** Headlamp with downward beams: flash lights. */
+const flashIcon = `<svg viewBox="0 0 48 48"><path d="M24 11c9 0 16 5 16 13s-7 13-16 13z" fill="#fff"/><g stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M6 13l12 4M6 20l12 4M6 27l12 4M6 34l12 4"/></g></svg>`
 const kbd = (k: string) => `<kbd>${k}</kbd>`
 
 const confetti = () => '<div class="confetti">' + Array.from({ length: 28 }, (_, i) => `<i style="--i:${i}"></i>`).join('') + '</div>'
@@ -337,7 +341,7 @@ export class UI {
         <div class="pill"><span class="hud-metric"><b class="mph">0</b><small>mph</small></span><span class="sep"></span><span class="hud-metric"><b class="mi">0.00</b><small>mi</small></span><span class="power-timers"><span class="hud-metric boost-timer"><span class="power-icon">⚡</span><b>0.0</b><small>s</small></span><span class="hud-metric ghost-timer"><span class="power-icon">👻</span><b>0.0</b><small>s</small></span></span></div>
         <button class="round pause-btn" aria-label="Pause"><svg viewBox="0 0 48 48"><path d="M16 11v26M32 11v26" stroke="#fff" stroke-width="8" stroke-linecap="round"/></svg></button></div>
       <div class="touch">
-        <div class="extras"><button class="pad round horn" data-c="horn" aria-label="Horn">${hornIcon}${kbd('H')}</button><button class="pad round lights" data-c="lights" aria-label="Toggle headlights">${flashIcon}${kbd('L')}</button><button class="pad round flash" data-c="flash" aria-label="Flash lights">${flashIcon}${kbd('F')}</button></div>
+        <div class="extras"><button class="pad round horn" data-c="horn" aria-label="Horn">${hornIcon}${kbd('H')}</button><button class="pad round lights" data-c="lights" aria-label="Toggle headlights">${lightsIcon}${kbd('L')}</button><button class="pad round flash" data-c="flash" aria-label="Flash lights">${flashIcon}${kbd('F')}</button></div>
         <div class="steer"><button class="pad round" data-c="left" aria-label="Steer left">${chevrons(true)}</button><button class="pad round" data-c="right" aria-label="Steer right">${chevrons(false)}</button></div>
         <div class="pedals"><button class="pad round hbrake" data-c="handbrake" aria-label="Handbrake">${handbrakeIcon}</button><button class="pad pedal brake" data-c="brake" aria-label="Brake">${stripes(2)}</button><button class="pad pedal gas" data-c="throttle" aria-label="Accelerator">${stripes(4)}</button></div>
       </div>
@@ -395,6 +399,8 @@ export class UI {
       if (b?.classList.contains('st-reset')) this.resetStats(b)
       else if (b) this.setState('menu')
     })
+    // Tapping outside the stats panel closes it too.
+    $(this.root, '.statsp').addEventListener('click', (e) => e.target === e.currentTarget && this.setState('menu'))
     // A soft click for every menu, option and pause tap (the sound engine may only start inside a tap).
     this.root.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('button:not([data-c])')) this.game.ensureSound().click()
@@ -458,7 +464,7 @@ export class UI {
     void this.input.setTilt(on).then((ok) => {
       if (!on || ok !== false) return
       this.choose({ tilt: false })
-      if (tell) this.toast('Tilt to steer isn&rsquo;t available here')
+      if (tell) this.toast(isSecureContext ? 'Tilt to steer isn&rsquo;t available here' : 'Tilt to steer needs https')
     })
   }
 
@@ -526,7 +532,7 @@ export class UI {
     on('button[data-weather]', (b) => b.dataset.weather === c.weather)
     on('button[data-night]', (b) => (b.dataset.night === 'true') === c.night)
     this.root.querySelectorAll<HTMLElement>('.sound-toggle').forEach(b => {
-      b.innerHTML = `${c.muted ? soundOffIcon : hornIcon.replaceAll('#fff', 'currentColor').replace('<svg ', '<svg aria-hidden="true" ')}<span>${c.muted ? 'Sound off' : 'Sound on'}</span>`
+      b.innerHTML = `${c.muted ? soundOffIcon : soundIcon.replaceAll('#fff', 'currentColor').replace('<svg ', '<svg aria-hidden="true" ')}<span>${c.muted ? 'Sound off' : 'Sound on'}</span>`
       b.setAttribute('aria-pressed', String(!c.muted))
       b.setAttribute('aria-label', c.muted ? 'Enable sounds' : 'Mute sounds')
     })

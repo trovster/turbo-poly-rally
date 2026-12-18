@@ -20,9 +20,10 @@ html,
 body {
   margin: 0;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
-  background: #2a2540;
+  background: var(--deep);
   color: var(--deep);
   -webkit-user-select: none;
   user-select: none;
@@ -64,6 +65,7 @@ img {
 #ui > div {
   position: fixed;
   inset: 0;
+  min-height: 100dvh;
   display: none;
   pointer-events: none;
 }
@@ -93,6 +95,33 @@ body.touch[data-state='race'] #ui > .touch {
   gap: clamp(8px, 1.6vh, 16px);
   padding: calc(var(--sat) + 12px) calc(var(--sar) + 24px) calc(var(--sab) + 14px) calc(var(--sal) + 24px);
   background: linear-gradient(#3b2a6be6 0%, #3b2a6b8c 22%, #3b2a6b66 60%, #3b2a6bd9 100%);
+  /* space the nav / footer take; the list scrolls underneath and fades out behind them */
+  --top: calc(var(--sat) + 12px + 64px + 14px);
+  --bot: calc(var(--sab) + 14px + 80px + 14px);
+}
+.menu::before,
+.menu::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.menu::before {
+  top: 0;
+  height: calc(var(--top) + 26px);
+  background: linear-gradient(#3b2a6bf2 calc(100% - 52px), #3b2a6b00);
+}
+.menu::after {
+  bottom: 0;
+  height: calc(var(--bot) + 26px);
+  background: linear-gradient(#3b2a6b00, #3b2a6bf2 52px);
+}
+.steps,
+.m-foot,
+.st-btn {
+  z-index: 2;
 }
 
 h1 {
@@ -175,16 +204,15 @@ h1 {
 }
 
 .m-body {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   /* anything taller than the screen scrolls; the auto margins on .step keep short steps centred */
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 14px 18px;
+  padding: var(--top) calc(var(--sar) + 24px) var(--bot) calc(var(--sal) + 24px);
   pointer-events: auto;
 }
 .step {
@@ -335,10 +363,10 @@ h1 {
 /* step 3: vehicles, 2 x 2, each turning on a turntable (drawn by Showroom under the .view hole) */
 .menu[data-step='vehicle'] {
   /* the menu tint would also tint the turntable windows */
-  background: linear-gradient(#3b2a6bcc, #3b2a6b00 90px);
+  background: none;
 }
 .menu[data-step='vehicle'] .m-body {
-  padding: clamp(18px, 3vh, 32px) 8px clamp(24px, 4vh, 40px);
+  padding: calc(var(--top) + 8px) calc(var(--sar) + 24px) calc(var(--bot) + 8px) calc(var(--sal) + 24px);
 }
 .s-vehicle {
   grid-template-columns: 1fr 1fr;
@@ -730,6 +758,7 @@ body:not(.touch) .toggle[data-opt='crazy'] {
   gap: 16px;
   width: 100%;
   flex: none;
+  margin-top: auto;
 }
 .menu[data-step='mode'] .m-back {
   visibility: hidden;
@@ -1363,8 +1392,8 @@ body.keys kbd {
   box-shadow: 0 6px 0 #4a2a8a, 0 10px 18px #1d124088, inset 0 2px 0 #ffffff55;
 }
 .extras .flash {
-  background: radial-gradient(circle at 35% 25%, #ffe08a, #f2b632 55%, #c98a12);
-  box-shadow: 0 6px 0 #8a5c0a, 0 10px 18px #1d124088, inset 0 2px 0 #ffffff77;
+  background: radial-gradient(circle at 35% 25%, #9fd8ff, #3d9be8 55%, #1f6fb8);
+  box-shadow: 0 6px 0 #14497a, 0 10px 18px #1d124088, inset 0 2px 0 #ffffff77;
 }
 .extras kbd {
   position: absolute;
@@ -1738,6 +1767,19 @@ h2 {
 .pause .row .alt {
   min-width: 190px;
 }
+/* short screens: the stats panel scrolls and Done stays reachable */
+.statsp .panel {
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+}
+.statsp .row {
+  position: sticky;
+  bottom: 0;
+  justify-content: center;
+  width: 100%;
+  padding: 8px 0;
+  background: var(--cream);
+}
 
 /* my stats */
 .statsp .panel {
@@ -2010,7 +2052,9 @@ h2 {
 .condition-group .sound-toggle { min-width: 140px; }
 .toggle:hover { filter: brightness(1.025); }
 .toggle:active { filter: brightness(0.97); }
-.extras .lights[aria-pressed='true'] { background: #ffd23f; color: var(--deep); }
+.extras .lights[aria-pressed='true'] { background: radial-gradient(circle at 35% 25%, #fff0a8, #ffd23f 55%, #e0a812); color: var(--deep); box-shadow: 0 6px 0 #8a5c0a, 0 10px 18px #1d124088, inset 0 2px 0 #ffffff77; }
+.extras .lights { color: #fff; }
+.extras .lights[aria-pressed='true'] svg { filter: none; }
 .hud.repairing .pop { color: #58edac; font-size: 36px; font-weight: 900; white-space: nowrap; }
 .race-map,
 .nearby {
@@ -2047,6 +2091,10 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
   .stp {
     min-height: 54px;
   }
+  .menu {
+    --top: calc(var(--sat) + 12px + 54px + 12px);
+    --bot: calc(var(--sab) + 14px + 60px + 12px);
+  }
   .stats {
     margin-top: 4px;
   }
@@ -2059,31 +2107,88 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
 
 /* ---------- short landscape screens: phones (about 290-420px tall) ---------- */
 @media (max-height: 520px) {
+  /* pause: Resume is the one big thing */
+  .pause .panel {
+    gap: 12px;
+    width: min(88vw, 560px);
+    padding: 14px 22px 18px;
+    transform: none;
+  }
+  .pause h2 {
+    font-size: 24px;
+  }
+  .pause .resume {
+    width: 100%;
+    min-height: 76px;
+    margin-bottom: 22px;
+    font-size: 34px;
+  }
+  .pause .row {
+    width: 100%;
+    gap: 12px;
+    margin-bottom: 22px;
+  }
+  .pause .row .alt {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    font-size: 18px;
+  }
+  .pause .sound-toggle {
+    min-height: 36px;
+    font-size: 14px;
+  }
+
   .menu {
     gap: 6px;
     padding-top: calc(var(--sat) + 8px);
     padding-bottom: calc(var(--sab) + 8px);
   }
+  .menu {
+    --top: calc(var(--sat) + 8px + 44px + 10px);
+    --bot: calc(var(--sab) + 8px + 46px + 10px);
+  }
   .m-body {
-    padding: 10px 16px;
+    padding: var(--top) calc(var(--sar) + 24px) var(--bot) calc(var(--sal) + 24px);
   }
   .hint {
     display: none;
   }
+  /* title hidden on phones, still there for screen readers */
   h1 {
-    font-size: 34px;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
+  /* left-aligned, trophy on the right; each pill names its step, not the choice */
   .steps {
-    width: min(calc(100% - 84px), 960px);
+    align-self: flex-start;
+    width: auto;
+    max-width: calc(100% - 60px);
+  }
+  .steps .dash {
+    width: 8px;
+  }
+  .stp small {
+    display: block;
+    font-size: 14px;
+    font-weight: 800;
+    opacity: 1;
+  }
+  .stp b {
+    display: none;
   }
   .stp {
+    flex: none;
     gap: 6px;
-    min-height: 42px;
-    padding: 3px 10px 3px 5px;
+    min-height: 44px;
+    padding: 3px 14px 3px 5px;
   }
   .stp .n {
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
     font-size: 16px;
   }
   .stp b {
@@ -2149,7 +2254,7 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
     gap: 28px;
   }
   .card {
-    width: clamp(150px, min(37vw, calc((100dvh - 150px) * 1.05)), 480px);
+    width: clamp(130px, min(30vw, calc((100dvh - 230px) * 1.05)), 480px);
     padding: 8px 8px 6px;
   }
   .card b {
@@ -2161,7 +2266,7 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
 
   /* 3: vehicles (scrolls when two rows don't fit) */
   .menu[data-step='vehicle'] .m-body {
-    padding: 10px 8px 14px;
+    padding: calc(var(--top) + 4px) calc(var(--sar) + 24px) calc(var(--bot) + 4px) calc(var(--sal) + 24px);
   }
   .s-vehicle {
     grid-template-rows: repeat(2, minmax(124px, 1fr));
@@ -2345,6 +2450,9 @@ body.touch .nearby { bottom: calc(var(--sab) + 352px); }
     box-shadow: 0 4px 0 #4a2a8a, 0 7px 12px #1d124088, inset 0 2px 0 #ffffff55;
   }
   .extras .flash {
+    box-shadow: 0 4px 0 #14497a, 0 7px 12px #1d124088, inset 0 2px 0 #ffffff77;
+  }
+  .extras .lights[aria-pressed='true'] {
     box-shadow: 0 4px 0 #8a5c0a, 0 7px 12px #1d124088, inset 0 2px 0 #ffffff77;
   }
   body.tilt .extras {

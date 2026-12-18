@@ -15,6 +15,13 @@ const game = new Game(canvas, input)
 const ui = new UI(game, input)
 game.onHud = ui.hud
 
+// Loading screen (inline in index.html): fade it out once the first frames are up.
+const splash = document.getElementById('splash')
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  splash?.style.setProperty('opacity', '0')
+  setTimeout(() => splash?.remove(), 350)
+}))
+
 // Dev shortcuts: ?menu=vehicle opens the menu at a step;
 // ?env=city&vehicle=bike&mode=race|traffic|checkpoint&track=random|0..5&laps=2&seed=42&crazy&auto=1 skips the menu.
 const params = new URLSearchParams(location.search)
@@ -47,3 +54,6 @@ else if (race) {
 
 // Dev only: lets test scripts inspect and steer the game.
 if (import.meta.env.DEV) Object.assign(window, { game })
+
+// Offline: sw.js (emitted by the build) precaches the whole game. Needs https or localhost.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`)

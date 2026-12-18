@@ -22,6 +22,7 @@ jobs:
       - uses: actions/configure-pages@v5
         id: pages
       - run: npm ci
+      - run: pip install pillow && python3 scripts/startup-images.py > /dev/null
       - run: npm test
       - run: npm run build -- --base="${{ steps.pages.outputs.base_path }}/"
         env:

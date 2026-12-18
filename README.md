@@ -32,6 +32,7 @@ Production files are organised as:
 - `assets/css/`: stylesheets.
 - `assets/engine/`: Babylon engine code and loaders.
 - `assets/render/`: shader code.
+- `assets/startup/`: iOS launch images, generated (not committed) by `scripts/startup-images.py`. CI runs it before the build; locally use `pip install pillow && npm run startup`.
 - `assets/sound/`: synthesised game-audio code; there are no audio recordings to download.
 
 Artwork generation notes and prompts are in `docs/artwork.md`.
