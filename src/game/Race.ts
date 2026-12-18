@@ -2,6 +2,7 @@ import type { Scene } from '@babylonjs/core'
 import { HALF_WIDTH, type Road } from '../world/Road'
 import { Car, type Controls } from './Car'
 import type { SkidMarks } from './SkidMarks'
+import type { Traffic } from './Traffic'
 import { VEHICLES, type VehicleKind } from './Vehicles'
 
 export interface RaceHud {
@@ -63,6 +64,8 @@ interface Racer {
 /** Race against AI opponents on a closed circuit. */
 export class Race {
   results?: RaceResult[]
+  /** everyday traffic on the circuit (traffic option): the AI passes it like a slow car */
+  traffic?: Traffic
   private laps: number
   private road: Road
   private limit: number
@@ -96,6 +99,11 @@ export class Race {
     this.player = this.racers[mine]
   }
 
+  /** Every car in the race (player included). */
+  get cars() {
+    return this.racers.map((r) => r.car)
+  }
+
   /** True during the countdown: the player's car must stay put. */
   get frozen() {
     return this.clock < COUNTDOWN
@@ -106,7 +114,7 @@ export class Race {
   }
 
   /** Signed distance from a to b along a lap, wrapped to ±half a lap (for cars on different laps). */
-  private gap(a: Car, b: Car) {
+  private gap(a: { s: number }, b: { s: number }) {
     const L = this.road.length
     return ((((b.s - a.s) % L) + 1.5 * L) % L) - L / 2
   }
@@ -160,14 +168,15 @@ export class Race {
     const road = this.road
     const step = road.step
 
-    // Nearest car ahead in (roughly) our line.
-    let lead: Car | undefined
+    // Nearest car (or traffic, with a longer look ahead for it) in (roughly) our line.
+    let lead: { s: number; d: number; v: number } | undefined
     let leadGap = 30
-    for (const o of this.racers) {
-      if (o === r) continue
-      const g = this.gap(car, o.car)
-      if (g > 0 && g < leadGap && Math.abs(o.car.d - car.d) < 2.6) {
-        lead = o.car
+    const others = this.racers.filter((o) => o !== r).map((o) => o.car as { s: number; d: number; v: number })
+    if (this.traffic) for (const t of this.traffic.vehicles) others.push({ s: t.s - 15, d: t.d, v: t.vs })
+    for (const o of others) {
+      const g = this.gap(car, o)
+      if (g > 0 && g < leadGap && Math.abs(o.d - car.d) < 2.6) {
+        lead = o
         leadGap = g
       }
     }

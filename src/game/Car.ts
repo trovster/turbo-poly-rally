@@ -67,6 +67,8 @@ export class Car {
   halfWid: number
   /** hardest knock this frame (m/s of speed lost into a wall or another car); Game reads and clears it */
   hit = 0
+  /** damage option: 0 (fine) .. 1 (wrecked); a damaged car is slower */
+  damage = 0
   private roll = 0
   private static ids = 0
   private id = Car.ids++
@@ -125,7 +127,7 @@ export class Car {
     const mouth = road.mouth(this.s)
     if (mouth === 2 || (mouth && mouth === Math.sign(this.d))) limit = HALF_WIDTH + 40
     const onRoad = Math.abs(this.d) <= HALF_WIDTH + 0.3
-    const top = st.topSpeed * (onRoad ? 1 : 0.5) + this.boost
+    const top = st.topSpeed * (onRoad ? 1 : 0.5) * (1 - 0.3 * this.damage) + this.boost
     this.boost = Math.max(0, this.boost - 6 * dt)
     this.steerInput = c.steer
     const hand = (c.handbrake ?? 0) > 0

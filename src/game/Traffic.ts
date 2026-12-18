@@ -30,19 +30,43 @@ interface Vehicle {
   wid: number // half width
   /** sideways shove from a bump, decays */
   shove: number
+  /** cooldown before another bump from the same vehicle counts as a knock */
+  cooldown: number
 }
 
-/** Everyday traffic on the endless road: kinematic vehicles in both lanes, recycled from a fixed pool. */
+export interface TrafficOptions {
+  /** race circuits: both lanes run the same way as the racers */
+  oneWay?: boolean
+  /** every car that can hit traffic (the player first); defaults to just the player */
+  cars?: Car[]
+}
+
+/** A vehicle as other code sees it (race AI treats them as slow cars to pass). */
+export interface TrafficVehicle {
+  s: number
+  d: number
+  /** speed along +s */
+  readonly vs: number
+  wid: number
+}
+
+/** Everyday traffic: kinematic vehicles in both lanes around the player, recycled from a fixed pool. */
 export class Traffic {
   /** public so junction code can swap in a new road before reset() */
   road: Road
   private player: Car
+  private cars: Car[]
   private pool: Vehicle[] = []
-  private cooldown = 0
+  private lanes: { dir: 1 | -1; d: number }[]
+  /** which way along the road the player is heading: traffic appears ahead of them */
+  private way: 1 | -1 = 1
 
-  constructor(scene: Scene, road: Road, player: Car) {
+  constructor(scene: Scene, road: Road, player: Car, opts: TrafficOptions = {}) {
     this.road = road
     this.player = player
+    this.cars = opts.cars ?? [player]
+    // UK: same direction on the left (-d), oncoming on the right (+d); one-way circuits use both lanes forwards.
+    this.lanes = opts.oneWay ? [{ dir: 1, d: -LANE }, { dir: 1, d: LANE }] : [{ dir: 1, d: -LANE }, { dir: -1, d: LANE }]
     const shadow = MeshBuilder.CreateDisc('trafficShadow', { radius: 1, tessellation: 16 }, scene)
     shadow.rotation.x = Math.PI / 2
     shadow.bakeCurrentTransformIntoVertices()
@@ -58,6 +82,11 @@ export class Traffic {
     this.fill(60)
   }
 
+  /** Active vehicles, for the race AI. */
+  get vehicles(): TrafficVehicle[] {
+    return this.pool.filter((v) => v.active).map((v) => ({ s: v.s, d: v.d + v.shove, vs: v.v * v.dir, wid: v.wid }))
+  }
+
   private build(scene: Scene, kind: VehicleKind | TrafficKind, paint: string, shadow: Mesh): Vehicle {
     const model = buildVehicle(scene, kind, paint)
     model.root.rotationQuaternion = new Quaternion()
@@ -70,7 +99,7 @@ export class Traffic {
     blob.scaling.set(wid * 1.15, 1, len * 0.95)
     blob.isPickable = false
     model.root.setEnabled(false)
-    return { model, kind, active: false, s: 0, d: 0, v: 0, cruise: 0, dir: 1, len, wid, shove: 0 }
+    return { model, kind, active: false, s: 0, d: 0, v: 0, cruise: 0, dir: 1, len, wid, shove: 0, cooldown: 0 }
   }
 
   /** Is any sample between s0 and s1 (plus a margin) part of a loop-the-loop? */
@@ -82,23 +111,28 @@ export class Traffic {
     return false
   }
 
-  /** Bring idle vehicles into play ahead of the player until each lane has its share. */
+  /** Bring idle vehicles into play ahead of the player (whichever way they're going) until each lane has its share. */
   private fill(near: number, max = Infinity) {
     const p = this.player
-    const end = this.road.closed ? Infinity : this.road.samples[this.road.samples.length - 1].s - 30
-    for (const dir of [1, -1] as const) {
-      let count = this.pool.filter((v) => v.active && v.dir === dir).length
+    const w = this.way
+    const last = this.road.samples[this.road.samples.length - 1].s - 30
+    const first = this.road.samples[0].s + 30
+    for (const lane of this.lanes) {
+      let count = this.pool.filter((v) => v.active && v.d === lane.d).length
       for (let tries = 0; count < PER_LANE && tries < PER_LANE * 3 && max > 0; tries++) {
         const idle = this.pool.filter((v) => !v.active)
         if (!idle.length) return
         const v = idle[Math.floor(Math.random() * idle.length)]
-        const s = Math.min(end, p.s + near + Math.random() * (AHEAD_MAX - near))
-        // Not on a loop, nor where one would make it vanish in view: oncoming must not cross one on the
-        // way to the player, and same-direction ones shouldn't reach one before the player passes them.
-        if (s < p.s + near || (dir > 0 ? this.onLoop(s - v.len, s + 150) : this.onLoop(p.s, s + v.len))) continue
-        if (this.pool.some((o) => o.active && o.dir === dir && Math.abs(o.s - s) < o.len + v.len + 25)) continue
+        let s = p.s + w * (near + Math.random() * (AHEAD_MAX - near))
+        if (!this.road.closed) s = Math.max(first, Math.min(last, s))
+        if ((s - p.s) * w < near) continue
+        // Not on a loop, nor where one would make it vanish in view: oncoming must not cross one on the way
+        // to the player, and ones going our way shouldn't reach one before the player passes them.
+        const toward = lane.dir !== w
+        if (toward ? this.onLoop(Math.min(p.s, s) - v.len, Math.max(p.s, s) + v.len) : this.onLoop(s - 150, s + 150)) continue
+        if (this.pool.some((o) => o.active && o.d === lane.d && Math.abs(o.s - s) < o.len + v.len + 25)) continue
         const [lo, hi] = CRUISE[v.kind] ?? [16, 24]
-        Object.assign(v, { active: true, s, dir, d: -dir * LANE, cruise: lo + Math.random() * (hi - lo), shove: 0 })
+        Object.assign(v, { active: true, s, dir: lane.dir, d: lane.d, cruise: lo + Math.random() * (hi - lo), shove: 0, cooldown: 0 })
         v.v = v.cruise
         v.model.root.setEnabled(true)
         count++
@@ -107,44 +141,52 @@ export class Traffic {
     }
   }
 
-  /** Call after the player's car has moved. */
+  /** Call after the cars have moved. */
   update(dt: number) {
     const p = this.player
     const road = this.road
-    this.cooldown -= dt
+    // Heading: from the player's actual travel, held while they're nearly stopped.
+    const along = p.v * Math.cos(p.psi)
+    if (Math.abs(along) > 3) {
+      const w = along > 0 ? 1 : -1
+      if (w !== this.way) {
+        this.way = w
+        this.reset()
+      }
+    }
     for (const v of this.pool) {
       if (!v.active) continue
-      const rel = v.s - p.s
+      const rel = (v.s - p.s) * this.way
       if (rel < -BEHIND || rel > AHEAD_MAX + 60 || v.s < road.minS + 10 || this.onLoop(v.s - v.len, v.s + v.len)) {
         v.active = false
         v.model.root.setEnabled(false)
         continue
       }
       this.drive(v, dt)
-      this.bump(v, dt)
+      for (const c of this.cars) this.bump(v, c, dt)
       this.place(v, dt)
     }
     this.fill(AHEAD_MIN, 1)
   }
 
-  /** Cruise, but brake for whatever is ahead in the lane (another vehicle, or the player). */
+  /** Cruise, but brake for whatever is ahead in the lane (another vehicle, or a car). */
   private drive(v: Vehicle, dt: number) {
-    const p = this.player
     let gap = Infinity
     let leadV = 0
     for (const o of this.pool) {
-      if (o === v || !o.active || o.dir !== v.dir) continue
+      if (o === v || !o.active || o.d !== v.d) continue
       const g = (o.s - v.s) * v.dir - o.len - v.len
       if (g > -v.len && g < gap) {
         gap = g
         leadV = o.v
       }
     }
-    if (Math.abs(p.d - v.d) < v.wid + p.extentD + 0.3) {
-      const g = (p.s - v.s) * v.dir - v.len - p.extentS
+    for (const c of this.cars) {
+      if (Math.abs(c.d - v.d) >= v.wid + c.extentD + 0.3) continue
+      const g = (c.s - v.s) * v.dir - v.len - c.extentS
       if (g > -v.len && g < gap) {
         gap = g
-        leadV = Math.max(0, p.v * v.dir)
+        leadV = Math.max(0, c.v * Math.cos(c.psi) * v.dir)
       }
     }
     const target = Math.max(0, Math.min(v.cruise, leadV + (gap - 8) * 0.6))
@@ -153,11 +195,11 @@ export class Traffic {
     v.v += Math.max(-rate * dt, Math.min(rate * dt, target - v.v))
     v.s += v.v * v.dir * dt
     v.shove -= v.shove * Math.min(1, 3 * dt)
+    v.cooldown -= dt
   }
 
-  /** Player contact: push the player out of the box (sideways, or back to the bumper), cut speed, shove the vehicle. */
-  private bump(v: Vehicle, dt: number) {
-    const p = this.player
+  /** Contact with a car: push the car out of the box (sideways, or back to the bumper), cut its speed, shove the vehicle. */
+  private bump(v: Vehicle, p: Car, dt: number) {
     const ds = p.s - v.s
     const dd = p.d - (v.d + v.shove)
     const ps = v.len + p.extentS - Math.abs(ds)
@@ -174,8 +216,8 @@ export class Traffic {
       p.d += side * Math.min(pd, 5 * dt)
     } else p.d += side * pd
     p.refresh(this.road)
-    if (this.cooldown > 0) return
-    this.cooldown = 0.7
+    if (v.cooldown > 0) return
+    v.cooldown = 0.7
     if (!endOn) p.v *= 0.75
     v.shove -= side * 0.6
     if (endOn) v.v *= v.dir * Math.sign(ds) > 0 ? 0.3 : 1 // hit head on: it stops; hit from behind: it carries on

@@ -1,4 +1,4 @@
-import { InstancedMesh, MeshBuilder, Scene, Vector3 } from '@babylonjs/core'
+import { Color3, DynamicTexture, InstancedMesh, Mesh, MeshBuilder, Scene, StandardMaterial, Vector3 } from '@babylonjs/core'
 import { box, makeProp } from '../world/Environment'
 import type { Road } from '../world/Road'
 import type { Car } from './Car'
@@ -6,18 +6,26 @@ import type { CheckpointHud, CheckpointResult } from './Game'
 
 const SPACING = 1000 // metres between gates
 const COUNTDOWN = 3
+const PER_LEVEL = 5 // gates per level
 const WALL = 1.1 // as Car: the roadside wall is this far beyond roadsideLimit
 
+/** Level 1, 2, 3...: a new one every PER_LEVEL gates. */
+const levelOf = (passed: number) => 1 + Math.floor(passed / PER_LEVEL)
+
 /**
- * Seconds a gate is worth: the time to drive SPACING at a fraction of the car's top speed. Generous at first
- * (55%), tightening to 80% by the 20th gate, so faster cars get less time and every run ends eventually.
+ * Seconds a gate is worth: the time to drive SPACING at a fraction of the car's top speed. Generous on level 1
+ * (55%), 6% tighter each level up to 85%, so faster cars get less time and every run ends eventually.
  */
-const bonus = (car: Car, passed: number) => Math.round(SPACING / (car.topSpeed * Math.min(0.8, 0.55 + passed * 0.0125)))
+const bonus = (car: Car, passed: number) => Math.round(SPACING / (car.topSpeed * Math.min(0.85, 0.55 + (levelOf(passed) - 1) * 0.06)))
 
 /** Checkpoint mode: race the clock down an endless road; each gate you drive through adds time. */
 export class Checkpoints {
   /** a gate was passed and `bonus` seconds were added */
   onPass?: (bonus: number) => void
+  /** a new level started */
+  onLevel?: (level: number) => void
+  /** the clock has just run out */
+  onTimeUp?: () => void
   /** set once, when the clock has run out and the car has rolled to a stop */
   result?: CheckpointResult
   private road: Road
@@ -27,6 +35,7 @@ export class Checkpoints {
   private passed = 0
   private start: number
   private gates: { s: number; mesh: InstancedMesh }[] = []
+  private signs: InstancedMesh[] = []
   private overFor = 0
 
   constructor(scene: Scene, road: Road, car: Car, roadsideLimit: number) {
@@ -34,11 +43,22 @@ export class Checkpoints {
     this.car = car
     this.start = car.s
     this.time = bonus(car, 0) + 5
-    const source = gateMesh(scene, roadsideLimit + WALL + 0.5)
+    const half = roadsideLimit + WALL + 0.5
+    const source = gateMesh(scene, half)
+    const sign = signMesh(scene, Math.min(13, half * 2 - 3))
     let s = this.start
     for (let i = 0; i < 2; i++) {
       s = this.clear(s + SPACING)
-      this.gates.push({ s, mesh: source.createInstance('gate') })
+      const mesh = source.createInstance('gate')
+      // The sign reads the right way round from both sides.
+      for (const face of [0, Math.PI]) {
+        const board = sign.createInstance('gateSign')
+        board.parent = mesh
+        board.position.set(0, 7, face ? 0.3 : -0.3)
+        board.rotation.y = face
+        this.signs.push(board)
+      }
+      this.gates.push({ s, mesh })
       this.put(this.gates[i])
     }
   }
@@ -69,11 +89,14 @@ export class Checkpoints {
     this.clock += dt
     if (!this.frozen && !this.over) {
       this.time = Math.max(0, this.time - dt)
+      if (this.over) this.onTimeUp?.()
       const next = this.gates[0]
       if (this.car.s >= next.s && !this.over) {
         const add = bonus(this.car, this.passed)
+        const level = levelOf(this.passed)
         this.passed++
         this.time += add
+        if (levelOf(this.passed) > level) this.onLevel?.(levelOf(this.passed))
         // The passed gate leapfrogs to become the one after next.
         next.s = this.clear(this.gates[1].s + SPACING)
         this.put(next)
@@ -93,11 +116,12 @@ export class Checkpoints {
       next: Math.max(0, this.gates[0].s - this.car.s),
       countdown: this.clock < COUNTDOWN ? COUNTDOWN - Math.floor(this.clock) : this.clock < COUNTDOWN + 1 ? 0 : null,
       over: this.over,
-      level: 1,
+      level: levelOf(this.passed),
     }
   }
 
   dispose() {
+    for (const b of this.signs) b.dispose()
     for (const g of this.gates) g.mesh.dispose()
   }
 }
@@ -123,9 +147,41 @@ function gateMesh(scene: Scene, half: number) {
       parts.push([box(w, 1.2, 0.4, -half + w * (i + 0.5), 5.8 + row * 1.2, 0), (i + row) % 2 ? '#fff6ea' : '#2b2540'])
     }
   }
-  // Chequered line across the road.
-  for (let i = 0; i < 14; i++) parts.push([box(1, 0.04, 0.9, -6.5 + i, 0.02, 0), i % 2 ? '#fff6ea' : '#2b2540'])
+  // Chequered line across the road, two squares deep.
+  for (let i = 0; i < 14; i++) {
+    for (const row of [-0.5, 0.5]) parts.push([box(1, 0.05, 1, -6.5 + i, 0.02, row), (i + (row > 0 ? 1 : 0)) % 2 ? '#fff6ea' : '#2b2540'])
+  }
   const mesh = makeProp(scene, 'checkpointGate', parts)
   mesh.position = Vector3.Zero()
   return mesh
+}
+
+/** "CHECKPOINT" board for the banner: a glowing sign, one face (instanced twice, back to back). */
+function signMesh(scene: Scene, width: number): Mesh {
+  const tex = new DynamicTexture('checkpointText', { width: 1024, height: 160 }, scene, true)
+  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D
+  ctx.fillStyle = '#e8343c'
+  ctx.fillRect(0, 0, 1024, 160)
+  ctx.lineWidth = 14
+  ctx.strokeStyle = '#ffd23f'
+  ctx.strokeRect(7, 7, 1010, 146)
+  ctx.font = '900 112px system-ui, -apple-system, Segoe UI, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.lineWidth = 10
+  ctx.strokeStyle = '#2b2540'
+  ctx.strokeText('CHECKPOINT', 512, 86)
+  ctx.fillStyle = '#fff6ea'
+  ctx.fillText('CHECKPOINT', 512, 86)
+  tex.update()
+  const mat = new StandardMaterial('checkpointSign', scene)
+  mat.diffuseTexture = tex
+  mat.emissiveColor = new Color3(0.75, 0.75, 0.75)
+  mat.specularColor = Color3.Black()
+  mat.freeze()
+  const board = MeshBuilder.CreatePlane('checkpointSign', { width, height: width * (160 / 1024) }, scene)
+  board.material = mat
+  board.isPickable = false
+  board.isVisible = false
+  return board
 }

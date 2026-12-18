@@ -1,4 +1,4 @@
-import { Engine, Scene } from '@babylonjs/core'
+import { Color4, DynamicTexture, Engine, ParticleSystem, Scene, Vector3 } from '@babylonjs/core'
 import type { Environment } from '../world/Environment'
 import { City } from '../world/City'
 import { Countryside } from '../world/Countryside'
@@ -115,6 +115,22 @@ export class Game {
   onRaceEnd?: (results: RaceResult[]) => void
   private raceEnded = false
   private checkpointEnded = false
+  /** after unpausing: seconds left holding still, then how long "GO!" stays up */
+  private holding = 0
+  private goFor = 0
+  /** last countdown number shown (for the beeps) and last race lap (for the ding) */
+  private lastCount: number | null = null
+  private lastLap = 1
+  /** seconds since the car was wrecked (0 = it's fine) */
+  private wrecked = 0
+  private wreckSent = false
+  /** seconds since the start */
+  private clock = 0
+  private lastDistance = 0
+  private honking = false
+  private lastHud?: Hud
+  private smoke?: ParticleSystem
+  private smokeAt = new Vector3()
   onHud?: (hud: Hud) => void
   /** checkpoint mode: a gate was passed and `bonus` seconds were added */
   onCheckpoint?: (bonus: number) => void
@@ -159,19 +175,32 @@ export class Game {
     this.car.skids = this.skids
     this.raceEnded = false
     if (mode === 'race') {
-      this.race = new Race(scene, this.road, this.car, { laps: options.laps ?? 3, opponents: options.opponents ?? 3, limit: env.roadsideLimit, skids: this.skids })
+      this.race = new Race(scene, this.road, this.car, { laps: options.laps ?? 3, opponents: Math.max(1, options.opponents ?? 3), limit: env.roadsideLimit, skids: this.skids })
     }
     if (options.traffic) {
-      this.traffic = new Traffic(scene, this.road, this.car)
+      // On a race circuit the traffic runs one way, round with the racers, and every racer can bump it.
+      this.traffic = new Traffic(scene, this.road, this.car, { oneWay: this.road.closed > 0, cars: this.race?.cars })
+      if (this.race) this.race.traffic = this.traffic
     }
     this.checkpointEnded = false
     if (mode === 'checkpoint') {
-      this.checkpoints = new Checkpoints(scene, this.road, this.car, env.roadsideLimit)
-      this.checkpoints.onPass = (bonus) => {
+      const cp = (this.checkpoints = new Checkpoints(scene, this.road, this.car, env.roadsideLimit))
+      cp.onPass = (bonus) => {
         this.sound?.chime()
         this.onCheckpoint?.(bonus)
       }
+      cp.onLevel = (level) => {
+        this.sound?.levelUp()
+        this.onLevel?.(level)
+      }
+      cp.onTimeUp = () => this.sound?.buzzer()
     }
+    this.holding = this.goFor = this.wrecked = this.clock = this.lastDistance = 0
+    this.wreckSent = this.honking = false
+    this.lastCount = null
+    this.lastLap = 1
+    this.lastHud = undefined
+    if (options.damage) this.smoke = this.makeSmoke(scene)
     this.chase = new ChaseCamera(scene, this.car)
     this.car.update(0, { steer: 0, throttle: 0, brake: 0 }, this.road, env.roadsideLimit)
     this.chase.update(this.car, 0)
@@ -185,7 +214,9 @@ export class Game {
   }
 
   stop() {
+    this.stats.save()
     this.sound?.setActive(false)
+    this.smoke = undefined
     this.race?.dispose()
     this.traffic?.dispose()
     this.checkpoints?.dispose()
@@ -199,10 +230,53 @@ export class Game {
     return (this.sound ??= new Sound())
   }
 
+  /** Pause, or unpause with a 3, 2, 1, GO countdown before the car can move again. */
   setPaused(paused: boolean) {
+    if (this.paused && !paused && !this.options?.auto) {
+      this.holding = 3
+      this.goFor = 0
+    }
     this.paused = paused
     this.input.clear()
     this.sound?.setActive(!paused && !this.options?.auto)
+    if (paused) {
+      this.honking = false
+      this.stats.save()
+    }
+  }
+
+  /** Smoke from a damaged engine (damage option). */
+  private makeSmoke(scene: Scene) {
+    const tex = new DynamicTexture('smokeTex', 64, scene, false)
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31)
+    g.addColorStop(0, 'rgba(255,255,255,1)')
+    g.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, 64, 64)
+    tex.hasAlpha = true
+    tex.update()
+    const ps = new ParticleSystem('smoke', 220, scene)
+    ps.particleTexture = tex
+    ps.emitter = this.smokeAt
+    ps.minEmitBox = new Vector3(-0.3, 0, -0.3)
+    ps.maxEmitBox = new Vector3(0.3, 0.2, 0.3)
+    ps.color1 = new Color4(0.42, 0.4, 0.45, 0.55)
+    ps.color2 = new Color4(0.25, 0.24, 0.27, 0.5)
+    ps.colorDead = new Color4(0.2, 0.2, 0.22, 0)
+    ps.minSize = 0.7
+    ps.maxSize = 1.8
+    ps.minLifeTime = 0.7
+    ps.maxLifeTime = 1.5
+    ps.direction1 = new Vector3(-0.6, 2, -0.6)
+    ps.direction2 = new Vector3(0.6, 3.2, 0.6)
+    ps.minEmitPower = 0.6
+    ps.maxEmitPower = 1.3
+    ps.gravity = new Vector3(0, 0.6, 0)
+    ps.emitRate = 0
+    ps.blendMode = ParticleSystem.BLENDMODE_STANDARD
+    ps.start()
+    return ps
   }
 
   private controls(): Controls {
@@ -212,6 +286,7 @@ export class Game {
       car.v = 0
       return { steer: 0, throttle: 0, brake: 0 }
     }
+    if (this.wrecked) return { steer: 0, throttle: 0, brake: car.v > 0.5 ? 1 : 0 }
     if (this.checkpoints?.over) return { steer: this.input.steer, throttle: 0, brake: car.v > 0.5 ? 0.6 : 0 }
     if (this.options?.auto || this.raceEnded) {
       // Simple lane-keeping autopilot: aim for the left lane centre (UK roads).
@@ -238,6 +313,7 @@ export class Game {
         p.node.setEnabled(false)
         car.boost = Math.max(car.boost, 20)
         this.sound?.chime()
+        if (!this.options?.auto) this.stats.add('powerUps')
         this.onPickup?.()
       }
     }
@@ -253,6 +329,7 @@ export class Game {
     if (info.lap !== undefined && lap > info.lap) {
       info.bestLap = Math.min(info.bestLap ?? Infinity, info.lapTime)
       info.lapTime = 0
+      if (!this.options?.auto) this.sound?.lap()
       for (const p of road.pickups()) {
         p.taken = false
         p.node.setEnabled(true)
@@ -286,47 +363,139 @@ export class Game {
     return Math.abs(car.phi) > 2
   }
 
+  /** One step of the game. Returns the HUD state. */
+  private simulate(dt: number, car: Car, road: Road, env: Environment, chase: ChaseCamera): Hud {
+    const auto = !!this.options?.auto
+    const controls = this.controls()
+    const wasBoosting = car.boost > 0
+    car.update(dt, controls, road, env.roadsideLimit)
+    if (!wasBoosting && car.boost > 0) this.sound?.chime()
+    const wrongWay = this.recover(dt, controls.throttle)
+    if (!auto) {
+      this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike', car.skidding)
+    }
+    const branched = road.branch(car)
+    if (branched && !auto) this.stats.add('sideRoads')
+    if (branched || road.relink(car)) this.traffic?.reset()
+    road.update(car.s, car.position)
+    env.update(car.position)
+    this.collect(dt)
+    this.traffic?.update(dt)
+    const race = this.race?.update(dt)
+    if (race && race.lap > this.lastLap && !race.finished) {
+      this.lastLap = race.lap
+      if (!auto) this.sound?.lap()
+    }
+    if (race?.finished && !this.raceEnded && this.race?.results && !this.wrecked) {
+      this.raceEnded = true
+      const place = this.race.results.findIndex((r) => r.player) + 1
+      if (!auto) {
+        this.sound?.fanfare(place === 1)
+        this.stats.add('races')
+        if (place === 1) this.stats.add('wins')
+        if (place <= 3) this.stats.add('podiums')
+      }
+      this.onRaceEnd?.(this.race.results)
+    }
+
+    // Horn and headlight flash.
+    const horn = !auto && !this.wrecked && this.input.horn
+    if (horn !== this.honking) {
+      this.honking = horn
+      this.sound?.horn(horn, car.kind === 'bike')
+      if (horn) this.stats.add('honks')
+    }
+    car.model.setHeadlights(!auto && this.input.flash)
+
+    // Knocks into walls and other vehicles (car.hit is the hardest this frame, in m/s): sound, jolt, damage.
+    this.knockCooldown -= dt
+    if (car.hit > 3 && this.knockCooldown <= 0) {
+      this.sound?.bump(car.hit / 20)
+      chase.shake(Math.min(1, car.hit / 15))
+      this.knockCooldown = 0.35
+      if (!auto && car.hit > 6) this.stats.add('crashes')
+      if (this.options?.damage && !this.wrecked) car.damage = Math.min(1, car.damage + Math.max(0, car.hit - 4) * 0.011)
+    }
+    car.hit = 0
+    this.clock += dt
+    if (this.options?.damage) this.damaged(dt, car)
+
+    this.skids!.flush()
+    chase.update(car, dt)
+    if (!race) this.laps(dt)
+    const checkpoint = this.checkpoints?.update(dt)
+    if (this.checkpoints?.result && !this.checkpointEnded && !this.wrecked) {
+      this.checkpointEnded = true
+      if (!auto) this.stats.max('bestCheckpoints', this.checkpoints.result.checkpoints)
+      this.onCheckpointEnd?.(this.checkpoints.result)
+    }
+
+    // Lifetime stats: only real driving counts.
+    const moved = car.distance - this.lastDistance
+    this.lastDistance = car.distance
+    if (!auto && !this.race?.frozen && !this.checkpoints?.frozen) {
+      this.stats.add('distance', moved)
+      this.stats.add('time', dt)
+      this.stats.max('topSpeed', car.speed)
+    }
+    this.stats.save(true)
+
+    return {
+      speed: car.speed,
+      distance: car.distance,
+      boosting: car.boost > 0,
+      wrongWay,
+      ...this.lapInfo,
+      race,
+      checkpoint,
+      damage: this.options?.damage ? car.damage : undefined,
+      resuming: null,
+    }
+  }
+
+  /** Damage option: smoke as it builds up; at full damage the car is wrecked and the run ends. */
+  private damaged(dt: number, car: Car) {
+    if (car.damage >= 1 && !this.wrecked) {
+      this.wrecked = 1e-3
+      this.sound?.smash()
+      this.chase?.shake(1)
+      if (!this.options?.auto) this.stats.add('wrecks')
+    }
+    if (this.wrecked) {
+      this.wrecked += dt
+      if (this.wrecked > 2 && !this.wreckSent) {
+        this.wreckSent = true
+        this.onWrecked?.({ mode: this.options?.mode ?? 'free', distance: car.distance, time: this.clock })
+      }
+    }
+    if (this.smoke) {
+      this.smokeAt.copyFrom(car.position).addInPlace(car.forward.scale(car.halfLen * 0.5)).addInPlace(car.up.scale(0.9))
+      this.smoke.emitRate = this.wrecked ? 160 : car.damage > 0.35 ? (car.damage - 0.35) * 140 : 0
+    }
+  }
+
   private frame() {
     const { scene, car, road, env, chase } = this
     if (!scene || !car || !road || !env || !chase) return
     const dt = Math.min(this.engine.getDeltaTime() / 1000, 1 / 20)
     if (!this.paused) {
       this.input.update(dt)
-      const controls = this.controls()
-      const wasBoosting = car.boost > 0
-      car.update(dt, controls, road, env.roadsideLimit)
-      if (!wasBoosting && car.boost > 0) this.sound?.chime()
-      const wrongWay = this.recover(dt, controls.throttle)
-      if (!this.options?.auto) {
-        this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike', car.skidding)
+      // After unpausing: hold everything still for 3, 2, 1, then GO.
+      const held = this.holding > 0
+      if (held) {
+        this.holding -= dt
+        if (this.holding <= 0) this.goFor = 0.8
+      } else this.goFor -= dt
+      const resuming = this.holding > 0 ? Math.ceil(this.holding) : this.goFor > 0 ? 0 : null
+      const hud = held && this.lastHud ? { ...this.lastHud, resuming } : { ...this.simulate(dt, car, road, env, chase), resuming }
+      this.lastHud = hud
+      // Countdown beeps (race start, checkpoint start, resuming).
+      const count = hud.resuming ?? hud.race?.countdown ?? hud.checkpoint?.countdown ?? null
+      if (count !== this.lastCount) {
+        this.lastCount = count
+        if (count !== null && !this.options?.auto) this.sound?.beep(count === 0)
       }
-      if (road.branch(car) || road.relink(car)) this.traffic?.reset()
-      road.update(car.s, car.position)
-      env.update(car.position)
-      this.collect(dt)
-      this.traffic?.update(dt)
-      const race = this.race?.update(dt)
-      if (race?.finished && !this.raceEnded && this.race?.results) {
-        this.raceEnded = true
-        this.onRaceEnd?.(this.race.results)
-      }
-      // Knocks into walls and other vehicles (car.hit is the hardest this frame, in m/s).
-      this.knockCooldown -= dt
-      if (car.hit > 3 && this.knockCooldown <= 0) {
-        this.sound?.bump(car.hit / 20)
-        chase.shake(Math.min(1, car.hit / 15))
-        this.knockCooldown = 0.35
-      }
-      car.hit = 0
-      this.skids!.flush()
-      chase.update(car, dt)
-      if (!race) this.laps(dt)
-      const checkpoint = this.checkpoints?.update(dt)
-      if (this.checkpoints?.result && !this.checkpointEnded) {
-        this.checkpointEnded = true
-        this.onCheckpointEnd?.(this.checkpoints.result)
-      }
-      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo, race, checkpoint, resuming: null })
+      this.onHud?.(hud)
     }
     scene.render()
     this.afterRender?.()

@@ -139,10 +139,10 @@ function headlightGlare(scene: Scene, parent: TransformNode, lamps: Point[]) {
       }
     }
 
-    // Widen and feather the beam over the road so it's visible from the chase camera.
-    for (const [distance, width, alpha] of [[0, 0.18, 0.56], [1, 0.65, 0.42], [3, 1.5, 0.32], [6, 2.3, 0.17], [10, 2.9, 0]]) {
+    // Keep a soft pool bright 6–10 m ahead, beyond the cab's shadow in the chase view.
+    for (const [distance, width, alpha] of [[0, 0.18, 0.56], [1, 0.65, 0.42], [3, 1.5, 0.38], [6, 2.3, 0.34], [10, 3.1, 0.26], [14, 3.5, 0]]) {
       const row = positions.length / 3
-      const height = y + (0.14 - y) * distance / 10
+      const height = y + (0.14 - y) * Math.min(1, distance / 6)
       vertex(x - width, height, z + distance, 0)
       vertex(x, height, z + distance, alpha)
       vertex(x + width, height, z + distance, 0)
