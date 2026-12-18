@@ -28,6 +28,7 @@ export class Showroom {
   private engine: Engine
   private views: { el: HTMLElement; cam: ArcRotateCamera; root: TransformNode }[] = []
   private last = 0
+  private rotation = 0
 
   constructor(engine: Engine, slots: { el: HTMLElement; kind: VehicleKind }[]) {
     this.engine = engine
@@ -89,14 +90,15 @@ export class Showroom {
     const canvas = this.engine.getRenderingCanvas()!
     const cw = canvas.clientWidth
     const ch = canvas.clientHeight
-    for (const v of this.views) {
+    this.rotation += dt * 0.6
+    for (const [i, v] of this.views.entries()) {
       const r = v.el.getBoundingClientRect()
       const vp = v.cam.viewport
       vp.x = r.left / cw
       vp.y = 1 - r.bottom / ch
       vp.width = r.width / cw
       vp.height = r.height / ch
-      v.root.rotation.y += dt * 0.6
+      v.root.rotation.y = this.rotation - 0.5 + i * 0.7
     }
     this.scene.render()
   }

@@ -2,7 +2,7 @@ import { Color4, DynamicTexture, Engine, ParticleSystem, Scene, Vector3 } from '
 import type { Environment } from '../world/Environment'
 import { City } from '../world/City'
 import { Countryside } from '../world/Countryside'
-import { HALF_WIDTH, Road, type Sample } from '../world/Road'
+import { HALF_WIDTH, Road, type Pickup, type Sample } from '../world/Road'
 import { Car, type Controls } from './Car'
 import { Checkpoints } from './Checkpoints'
 import { Stats } from './Stats'
@@ -13,7 +13,9 @@ import { SkidMarks } from './SkidMarks'
 import { Sound } from './Sound'
 import { Traffic } from './Traffic'
 import { DEMO, circuitSamples } from '../world/Circuit'
-import type { VehicleKind } from './Vehicles'
+import { VEHICLES, type VehicleKind } from './Vehicles'
+import { Weather, type WeatherKind } from '../world/Weather'
+import { Explosion } from './Explosion'
 
 export type EnvKind = 'city' | 'countryside'
 /**
@@ -69,16 +71,21 @@ export interface GameOptions {
   laps?: number
   /** race: number of AI opponents (default 3) */
   opponents?: number
-  /** everyday cars, vans and buses on the road (any mode; one-way on race circuits) */
+  /** everyday cars, vans and buses in both directions, including race circuits */
   traffic?: boolean
   /** knocks add damage; too much and the run ends (onWrecked) */
   damage?: boolean
+  weather?: WeatherKind
+  night?: boolean
 }
 
 export interface Hud {
   speed: number // m/s
   distance: number // m
   boosting: boolean
+  boostSeconds: number
+  ghostSeconds: number
+  lights: boolean
   /** facing backwards; the car is put back automatically after a few seconds */
   wrongWay: boolean
   /** circuits only: current lap (1-based) and lap times in seconds */
@@ -107,6 +114,7 @@ export class Game {
   options?: GameOptions
   paused = false
   sound?: Sound
+  muted = false
   race?: Race
   traffic?: Traffic
   checkpoints?: Checkpoints
@@ -128,6 +136,10 @@ export class Game {
   private clock = 0
   private lastDistance = 0
   private honking = false
+  lightsOn = false
+  private lightHeld = false
+  private weather?: Weather
+  private explosion?: Explosion
   private lastHud?: Hud
   private smoke?: ParticleSystem
   private smokeAt = new Vector3()
@@ -161,10 +173,12 @@ export class Game {
     scene.skipPointerMovePicking = true
     const env = options.env === 'city' ? new City() : new Countryside()
     env.setup(scene)
+    this.weather = new Weather(scene, options.weather ?? 'clear', !!options.night)
     const mode = options.mode ?? 'free'
-    const circuit = options.circuit ?? (mode === 'race' ? circuitSamples(DEMO) : undefined)
+    const circuit = options.circuit ?? (mode === 'race' ? circuitSamples(DEMO.map(c => ({ ...c, loop: options.crazy && c.loop, jump: options.crazy && c.jump }))) : undefined)
     this.road = new Road(scene, env, options.seed ?? Math.floor(Math.random() * 1e9), {
       crazy: options.crazy,
+      damage: options.damage,
       circuit,
       // Free drive goes anywhere, even back past where you started; checkpoint runs are one long road.
       behind: mode === 'free',
@@ -176,27 +190,31 @@ export class Game {
     this.raceEnded = false
     if (mode === 'race') {
       this.race = new Race(scene, this.road, this.car, { laps: options.laps ?? 3, opponents: Math.max(1, options.opponents ?? 3), limit: env.roadsideLimit, skids: this.skids })
+      for (const car of this.race.cars) car.model.setHeadlights(!!options.night)
     }
     if (options.traffic) {
-      // On a race circuit the traffic runs one way, round with the racers, and every racer can bump it.
-      this.traffic = new Traffic(scene, this.road, this.car, { oneWay: this.road.closed > 0, cars: this.race?.cars })
+      this.traffic = new Traffic(scene, this.road, this.car, { night: options.night, cars: this.race?.cars })
       if (this.race) this.race.traffic = this.traffic
     }
     this.checkpointEnded = false
     if (mode === 'checkpoint') {
       const cp = (this.checkpoints = new Checkpoints(scene, this.road, this.car, env.roadsideLimit))
       cp.onPass = (bonus) => {
+        if (options.auto) return
         this.sound?.chime()
         this.onCheckpoint?.(bonus)
       }
       cp.onLevel = (level) => {
+        if (options.auto) return
         this.sound?.levelUp()
         this.onLevel?.(level)
       }
-      cp.onTimeUp = () => this.sound?.buzzer()
+      cp.onTimeUp = () => { if (!options.auto) this.sound?.buzzer() }
     }
     this.holding = this.goFor = this.wrecked = this.clock = this.lastDistance = 0
     this.wreckSent = this.honking = false
+    this.lightsOn = !!options.night
+    this.lightHeld = false
     this.lastCount = null
     this.lastLap = 1
     this.lastHud = undefined
@@ -209,7 +227,7 @@ export class Game {
     this.paused = false
     this.lapInfo = {}
     // Audio may only start from a user gesture; races (not the attract mode) are started by a tap.
-    if (!options.auto) this.sound ??= new Sound()
+    if (!options.auto) this.ensureSound()
     this.sound?.setActive(!options.auto)
   }
 
@@ -217,6 +235,8 @@ export class Game {
     this.stats.save()
     this.sound?.setActive(false)
     this.smoke = undefined
+    this.weather = undefined
+    this.explosion = undefined
     this.race?.dispose()
     this.traffic?.dispose()
     this.checkpoints?.dispose()
@@ -227,7 +247,14 @@ export class Game {
 
   /** The sound engine, created on first use: call from a tap or key press (UI sounds in the menu). */
   ensureSound() {
-    return (this.sound ??= new Sound())
+    const sound = (this.sound ??= new Sound())
+    sound.setMuted(this.muted)
+    return sound
+  }
+
+  setMuted(muted: boolean) {
+    this.muted = muted
+    this.sound?.setMuted(muted)
   }
 
   /** Pause, or unpause with a 3, 2, 1, GO countdown before the car can move again. */
@@ -306,15 +333,19 @@ export class Game {
     const car = this.car!
     this.spin += dt * 2.5
     for (const p of this.road!.pickups()) {
-      if (p.taken) continue
+      if (p.taken || this.wrecked) continue
       p.node.rotation.y = this.spin
       if (p.node.position.subtract(car.position).lengthSquared() < 2.6 * 2.6) {
         p.taken = true
         p.node.setEnabled(false)
-        car.boost = Math.max(car.boost, 20)
-        this.sound?.chime()
-        if (!this.options?.auto) this.stats.add('powerUps')
-        this.onPickup?.()
+        if (p.kind === 'repair') car.damage = Math.max(0, car.damage - 0.35)
+        else if (p.kind === 'ghost') car.ghost = Math.max(car.ghost, 8)
+        else car.boost = Math.max(car.boost, 20)
+        if (!this.options?.auto) {
+          this.sound?.chime()
+          this.stats.add('powerUps')
+          this.onPickup?.(p.kind)
+        }
       }
     }
   }
@@ -338,7 +369,7 @@ export class Game {
     info.lap = Math.max(info.lap ?? 1, lap)
   }
 
-  onPickup?: () => void
+  onPickup?: (kind: Pickup['kind']) => void
 
   private stuck = 0
   private knockCooldown = 0
@@ -369,7 +400,7 @@ export class Game {
     const controls = this.controls()
     const wasBoosting = car.boost > 0
     car.update(dt, controls, road, env.roadsideLimit)
-    if (!wasBoosting && car.boost > 0) this.sound?.chime()
+    if (!auto && !wasBoosting && car.boost > 0) this.sound?.chime()
     const wrongWay = this.recover(dt, controls.throttle)
     if (!auto) {
       this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike', car.skidding)
@@ -379,6 +410,7 @@ export class Game {
     if (branched || road.relink(car)) this.traffic?.reset()
     road.update(car.s, car.position)
     env.update(car.position)
+    this.weather?.update(car.position)
     this.collect(dt)
     this.traffic?.update(dt)
     const race = this.race?.update(dt)
@@ -405,28 +437,32 @@ export class Game {
       this.sound?.horn(horn, car.kind === 'bike')
       if (horn) this.stats.add('honks')
     }
-    car.model.setHeadlights(!auto && this.input.flash)
+    const lightHeld = !auto && this.input.isHeld('lights')
+    if (lightHeld && !this.lightHeld) this.lightsOn = !this.lightsOn
+    this.lightHeld = lightHeld
+    car.model.setHeadlights(this.lightsOn, !auto && !this.wrecked && this.input.flash)
 
     // Knocks into walls and other vehicles (car.hit is the hardest this frame, in m/s): sound, jolt, damage.
     this.knockCooldown -= dt
-    if (car.hit > 3 && this.knockCooldown <= 0) {
-      this.sound?.bump(car.hit / 20)
+    if (car.hit > 3 && this.knockCooldown <= 0 && car.ghost <= 0) {
+      if (!auto) this.sound?.bump(car.hit / 20)
       chase.shake(Math.min(1, car.hit / 15))
       this.knockCooldown = 0.35
       if (!auto && car.hit > 6) this.stats.add('crashes')
-      if (this.options?.damage && !this.wrecked) car.damage = Math.min(1, car.damage + Math.max(0, car.hit - 4) * 0.011)
+      if (this.options?.damage && !this.wrecked) car.takeDamage(car.hit)
     }
     car.hit = 0
     this.clock += dt
     if (this.options?.damage) this.damaged(dt, car)
+    this.explosion?.update(dt)
 
     this.skids!.flush()
     chase.update(car, dt)
     if (!race) this.laps(dt)
     const checkpoint = this.checkpoints?.update(dt)
+    if (!auto && checkpoint) this.stats.max('bestCheckpoints', checkpoint.passed)
     if (this.checkpoints?.result && !this.checkpointEnded && !this.wrecked) {
       this.checkpointEnded = true
-      if (!auto) this.stats.max('bestCheckpoints', this.checkpoints.result.checkpoints)
       this.onCheckpointEnd?.(this.checkpoints.result)
     }
 
@@ -444,6 +480,9 @@ export class Game {
       speed: car.speed,
       distance: car.distance,
       boosting: car.boost > 0,
+      boostSeconds: car.boostSeconds,
+      ghostSeconds: car.ghost,
+      lights: this.lightsOn,
       wrongWay,
       ...this.lapInfo,
       race,
@@ -457,7 +496,10 @@ export class Game {
   private damaged(dt: number, car: Car) {
     if (car.damage >= 1 && !this.wrecked) {
       this.wrecked = 1e-3
-      this.sound?.smash()
+      if (!this.options?.auto) this.sound?.smash()
+      this.explosion = new Explosion(this.scene!, car.position, VEHICLES[car.kind].color)
+      car.model.root.setEnabled(false)
+      car.v = car.boost = 0
       this.chase?.shake(1)
       if (!this.options?.auto) this.stats.add('wrecks')
     }

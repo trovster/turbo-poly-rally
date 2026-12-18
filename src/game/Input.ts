@@ -1,4 +1,4 @@
-export type Control = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'horn' | 'flash'
+export type Control = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'horn' | 'flash' | 'lights'
 
 const KEYS: Record<string, Control> = {
   ArrowLeft: 'left',
@@ -12,6 +12,7 @@ const KEYS: Record<string, Control> = {
   Space: 'handbrake',
   KeyH: 'horn',
   KeyF: 'flash',
+  KeyL: 'lights',
 }
 
 /** Tilt steering tuning: degrees ignored around level, and degrees for full lock. */

@@ -32,6 +32,8 @@ else if (race) {
     mode: params.get('mode') === 'traffic' ? 'free' : ((params.get('mode') as Mode) ?? undefined),
     traffic: params.has('traffic') || params.get('mode') === 'traffic',
     damage: params.has('damage'),
+    weather: params.get('weather') === 'snow' ? 'snow' : params.get('weather') === 'rain' ? 'rain' : params.get('weather') === 'fog' ? 'fog' : 'clear',
+    night: params.has('night'),
     laps: Number(params.get('laps')) || undefined,
     opponents: Number(params.get('opponents')) || undefined,
     circuit:

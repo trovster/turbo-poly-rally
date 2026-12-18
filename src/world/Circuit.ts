@@ -1,11 +1,12 @@
 import { Vector3 } from '@babylonjs/core'
-import { STEP, type Sample, flattenLoop } from './Road'
+import { JUMP_HEIGHT, JUMP_LENGTH, STEP, type Sample, flattenLoop } from './Road'
 
 /** A designed track is a closed path of grid cells; each next cell is a neighbour of the last. */
 export interface Cell {
   x: number // column
   y: number // row (down the screen = towards the player = world -Z)
   loop?: boolean // loop-the-loop on a straight cell
+  jump?: boolean // take-off ramp on a straight cell
 }
 
 export const CELL = 80 // metres per grid cell
@@ -13,7 +14,7 @@ const H = CELL / 2
 const LOOP_R = 14
 const LOOP_SHIFT = 16
 
-type Piece = { length: number; at(u: number): { pos: Vector3; right: Vector3; feature?: string } }
+type Piece = { length: number; at(u: number): { pos: Vector3; right: Vector3; feature?: string; ramp?: number } }
 
 const dirOf = (a: Cell, b: Cell) => new Vector3(b.x - a.x, 0, -(b.y - a.y))
 const rightOf = (t: Vector3) => new Vector3(t.z, 0, -t.x).normalize()
@@ -55,6 +56,15 @@ function pieces(path: Cell[]): Piece[] {
     const dout = dirOf(cell, path[(i + 1) % n])
     const entry = centre(cell).subtract(din.scale(H))
     if (din.equals(dout)) {
+      if (cell.jump) {
+        const right = rightOf(din)
+        out.push({ length: CELL, at: (u) => {
+          const distance = u * CELL - 12
+          const onRamp = distance >= 0 && distance <= JUMP_LENGTH
+          return { pos: entry.add(din.scale(CELL * u)), right, feature: distance >= -3 && distance <= JUMP_LENGTH + 6 ? 'jump' : undefined, ramp: onRamp ? JUMP_HEIGHT * distance / JUMP_LENGTH : undefined }
+        } })
+        return
+      }
       if (!cell.loop) {
         out.push(straight(entry, din, CELL))
         return
@@ -92,10 +102,10 @@ function pieces(path: Cell[]): Piece[] {
 /** Turn a closed grid path into evenly spaced road samples (s, pos, frame, curvature, features). */
 export function circuitSamples(path: Cell[]): Sample[] {
   // Start (and put the start line) on the first straight cell.
-  const r = Math.max(0, path.findIndex((_, i) => isStraight(path, i) && !path[i].loop))
+  const r = Math.max(0, path.findIndex((_, i) => isStraight(path, i) && !path[i].loop && !path[i].jump))
   path = [...path.slice(r), ...path.slice(0, r)]
   // Dense polyline first, then resample at an even spacing that divides the lap exactly.
-  const dense: { pos: Vector3; right: Vector3; feature?: string; s: number }[] = []
+  const dense: { pos: Vector3; right: Vector3; feature?: string; ramp?: number; s: number }[] = []
   let s = 0
   for (const piece of pieces(path)) {
     const count = Math.ceil(piece.length / 0.5)
@@ -125,6 +135,7 @@ export function circuitSamples(path: Cell[]): Sample[] {
       up: Vector3.Up(),
       curvature: 0,
       feature: t < 0.5 ? a.feature : b.feature,
+      ramp: a.ramp !== undefined || b.ramp !== undefined ? (a.ramp ?? 0) + ((b.ramp ?? 0) - (a.ramp ?? 0)) * t : undefined,
     })
   }
   // Frames from neighbours (wrapping), and signed horizontal curvature from the change in heading.
@@ -155,5 +166,5 @@ export function circuitSamples(path: Cell[]): Sample[] {
 /** A simple oval-ish demo circuit for testing: 6 × 3 cells with a loop on the back straight. */
 export const DEMO: Cell[] = [
   { x: 0, y: 2 }, { x: 0, y: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0, loop: true }, { x: 3, y: 0 }, { x: 4, y: 0 },
-  { x: 5, y: 0 }, { x: 5, y: 1 }, { x: 5, y: 2 }, { x: 4, y: 2 }, { x: 3, y: 2 }, { x: 2, y: 2 }, { x: 1, y: 2 },
+  { x: 5, y: 0 }, { x: 5, y: 1 }, { x: 5, y: 2 }, { x: 4, y: 2 }, { x: 3, y: 2, jump: true }, { x: 2, y: 2 }, { x: 1, y: 2 },
 ]

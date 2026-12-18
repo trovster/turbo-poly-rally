@@ -1,5 +1,6 @@
 /** Tiny synthesised engine, wind and effect sounds: no audio files to load. */
 export class Sound {
+  private active = false
   ctx: AudioContext
   /** everything; effects play straight into it (so menu clicks work while the engine is quiet) */
   private master: GainNode
@@ -91,15 +92,23 @@ export class Sound {
     this.squeal.gain.setTargetAtTime(skidding && !offRoad ? 0.25 + speed01 * 0.35 : 0, t, 0.05)
   }
 
-  /** Fade the driving sounds in (racing) or out (menu / paused). Effects always play. */
+  /** Fade driving audio and gate gameplay effects. Menu clicks remain available. */
   setActive(on: boolean) {
+    this.active = on
     this.drive.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.15)
     if (!on) this.horn(false)
     this.ctx.resume()
   }
 
+  /** Master switch: silences the engine, effects and menu clicks, including sounds already playing. */
+  setMuted(muted: boolean) {
+    this.master.gain.cancelScheduledValues(this.ctx.currentTime)
+    this.master.gain.setValueAtTime(muted ? 0 : 0.9, this.ctx.currentTime)
+  }
+
   /** One note: frequency (Hz), start delay and length (s), waveform, volume, optional slide to another frequency. */
-  private tone(freq: number, at: number, len: number, type: OscillatorType = 'triangle', vol = 0.12, to?: number) {
+  private tone(freq: number, at: number, len: number, type: OscillatorType = 'triangle', vol = 0.12, to?: number, menu = false) {
+    if (!menu && !this.active) return
     const t = this.ctx.currentTime + at
     const o = this.ctx.createOscillator()
     const gain = this.ctx.createGain()
@@ -116,7 +125,7 @@ export class Sound {
 
   /** Soft tick for menu taps. */
   click() {
-    this.tone(1100, 0, 0.05, 'triangle', 0.07, 700)
+    this.tone(1100, 0, 0.05, 'triangle', 0.07, 700, true)
   }
 
   /** Countdown: a short beep for 3, 2, 1 and a long high one for GO. */
@@ -150,6 +159,7 @@ export class Sound {
 
   /** Crunch: a burst of filtered noise with a thump (wrecked). */
   smash() {
+    if (!this.active) return
     const t = this.ctx.currentTime
     const src = this.ctx.createBufferSource()
     src.buffer = this.noise
@@ -168,6 +178,7 @@ export class Sound {
 
   /** Two-tone car horn while held (higher and thinner for the bike). */
   horn(on: boolean, bike = false) {
+    if (on && !this.active) return
     if (!on) {
       this.hornGain?.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03)
       return
@@ -196,6 +207,7 @@ export class Sound {
 
   /** Dull thump for a bump into another vehicle or a wall; strength 0–1. */
   bump(strength = 0.7) {
+    if (!this.active) return
     const t = this.ctx.currentTime
     const o = this.ctx.createOscillator()
     const gain = this.ctx.createGain()
@@ -211,6 +223,7 @@ export class Sound {
 
   /** Bright rising chime for a power-up. */
   chime() {
+    if (!this.active) return
     const t = this.ctx.currentTime
     ;[660, 880, 1320].forEach((f, i) => {
       const o = this.ctx.createOscillator()

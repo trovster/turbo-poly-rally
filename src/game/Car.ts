@@ -1,4 +1,4 @@
-import { Color3, MeshBuilder, Quaternion, Scene, StandardMaterial, Vector3 } from '@babylonjs/core'
+import { Color3, MeshBuilder, Quaternion, Scene, StandardMaterial, Vector3, type Mesh } from '@babylonjs/core'
 import type { Road } from '../world/Road'
 import { HALF_WIDTH } from '../world/Road'
 import type { SkidMarks } from './SkidMarks'
@@ -19,14 +19,15 @@ interface Stats {
   steer: number // max yaw rate, rad/s
   grip: number // how quickly the slide direction catches up with where the car points
   lean: number // visual body roll factor
+  strength: number // damage capacity relative to a standard car
 }
 
 // Tuned by feel: arcade, forgiving, easy to recover. (64 m/s ≈ 143 mph)
 export const STATS: Record<VehicleKind, Stats> = {
-  sports: { topSpeed: 64, accel: 21, brake: 34, steer: 1.75, grip: 6, lean: 0.05 },
-  pickup: { topSpeed: 54, accel: 16, brake: 28, steer: 1.5, grip: 3.5, lean: 0.09 },
-  bike: { topSpeed: 59, accel: 23, brake: 32, steer: 2.05, grip: 7, lean: -1 },
-  f1: { topSpeed: 71, accel: 24, brake: 40, steer: 1.85, grip: 8.5, lean: 0.02 },
+  sports: { topSpeed: 64, accel: 21, brake: 34, steer: 1.75, grip: 6, lean: 0.05, strength: 1 },
+  pickup: { topSpeed: 54, accel: 16, brake: 28, steer: 1.5, grip: 3.5, lean: 0.09, strength: 1.6 },
+  bike: { topSpeed: 59, accel: 23, brake: 32, steer: 2.05, grip: 7, lean: -1, strength: 0.55 },
+  f1: { topSpeed: 71, accel: 24, brake: 40, steer: 1.85, grip: 8.5, lean: 0.02, strength: 0.75 },
 }
 
 const REVERSE = 8
@@ -54,6 +55,9 @@ export class Car {
   steerInput = 0
   /** extra speed from boost pads, decays over time */
   boost = 0
+  /** Seconds of passing through vehicles and roadside barriers. */
+  ghost = 0
+  private ghosting = false
   distance = 0
   position = new Vector3()
   forward = new Vector3(0, 0, 1)
@@ -69,6 +73,12 @@ export class Car {
   hit = 0
   /** damage option: 0 (fine) .. 1 (wrecked); a damaged car is slower */
   damage = 0
+  /** Height above the base road; ramps support the car until it leaves the take-off lip. */
+  height = 0
+  airborne = false
+  private verticalSpeed = 0
+  private rampPitch = 0
+  private shadow: Mesh
   private roll = 0
   private static ids = 0
   private id = Car.ids++
@@ -82,7 +92,7 @@ export class Car {
     this.halfLen = Math.max(max.z, -min.z)
     this.halfWid = Math.max(max.x, -min.x)
 
-    const shadow = MeshBuilder.CreateDisc('carShadow', { radius: kind === 'bike' ? 0.65 : 1.8, tessellation: 16 }, scene)
+    const shadow = this.shadow = MeshBuilder.CreateDisc('carShadow', { radius: kind === 'bike' ? 0.65 : 1.8, tessellation: 16 }, scene)
     const mat = new StandardMaterial('shadowMat', scene)
     mat.diffuseColor = Color3.Black()
     mat.specularColor = Color3.Black()
@@ -104,6 +114,16 @@ export class Car {
     return this.stats.topSpeed
   }
 
+  /** Seconds until the extra speed has faded away. */
+  get boostSeconds() {
+    return this.boost / 6
+  }
+
+  takeDamage(impact: number) {
+    if (this.ghost > 0) return
+    this.damage = Math.min(1, this.damage + Math.max(0, impact - 4) * 0.011 / this.stats.strength)
+  }
+
   /** Half-size of the car's box across the road (d), allowing for the angle it's at. */
   get extentD() {
     return Math.abs(Math.sin(this.phi)) * this.halfLen + Math.abs(Math.cos(this.phi)) * this.halfWid
@@ -115,9 +135,14 @@ export class Car {
   }
 
   update(dt: number, c: Controls, road: Road, limit: number) {
+    this.ghost = Math.max(0, this.ghost - dt)
+    if ((this.ghost > 0) !== this.ghosting) {
+      this.ghosting = this.ghost > 0
+      for (const mesh of this.model.root.getChildMeshes()) mesh.visibility = this.ghosting ? 0.4 : 1
+    }
     const st = this.stats
     const frame = road.frameAt(this.s)
-    if (frame.feature === 'boost' && Math.abs(this.d) < 5) this.boost = Math.max(this.boost, 16)
+    if (frame.feature === 'boost' && this.d > -6.2 && this.d < -0.8 && this.v > 0) this.boost = Math.max(this.boost, 16)
     if (frame.feature === 'loop') {
       // Walls keep you on the loop, and there's always enough speed to get round.
       limit = HALF_WIDTH - 1.2
@@ -168,7 +193,7 @@ export class Car {
 
     // Roadside barrier, against the car's body (not its centre): slide along it, scrub speed, turn back to parallel.
     const edge = limit + WALL - this.extentD
-    if (Math.abs(this.d) > edge) {
+    if (this.ghost <= 0 && Math.abs(this.d) > edge) {
       this.d = Math.sign(this.d) * edge
       if (Math.sign(Math.sin(this.psi) * this.v) === Math.sign(this.d)) {
         // Lose only the into-the-barrier part of the speed, then carry on parallel to it.
@@ -188,6 +213,25 @@ export class Car {
       this.v = Math.max(0, this.v)
     }
 
+    const ground = Math.abs(this.d) <= HALF_WIDTH + 0.3 ? road.frameAt(this.s).rampHeight : 0
+    const previousGround = onRoad ? frame.rampHeight : 0
+    if (!this.airborne && ds > 0 && previousGround > 0.5 && ground < previousGround - 0.01) {
+      this.airborne = true
+      this.height = Math.max(this.height, previousGround)
+      this.verticalSpeed = Math.min(12, this.speed * 0.2)
+    }
+    if (this.airborne) {
+      this.verticalSpeed -= 24 * dt
+      this.height += this.verticalSpeed * dt
+      if (this.height <= ground && this.verticalSpeed <= 0) {
+        this.height = ground
+        this.verticalSpeed = 0
+        this.airborne = false
+      }
+    } else this.height = ground
+    if (this.airborne) this.rampPitch = -Math.atan2(this.verticalSpeed, Math.max(10, this.speed))
+    else if (Math.abs(ds) > 0.001) this.rampPitch = -Math.atan((ground - previousGround) / ds)
+    if (this.airborne) this.skidding = false
     this.place(road, dt, yawRate)
   }
 
@@ -199,12 +243,13 @@ export class Car {
   private place(road: Road, dt: number, yawRate: number) {
     const f = road.frameAt(this.s)
     this.up.copyFrom(f.up)
-    this.position.copyFrom(f.pos).addInPlace(f.right.scale(this.d))
+    this.position.copyFrom(f.pos).addInPlace(f.right.scale(this.d)).addInPlace(f.up.scale(this.height))
     const fwd = f.tangent.scale(Math.cos(this.phi)).addInPlace(f.right.scale(Math.sin(this.phi)))
     this.forward.copyFrom(fwd)
     const right = Vector3.Cross(f.up, fwd)
     const root = this.model.root
     root.position.copyFrom(this.position)
+    this.shadow.position.y = 0.05 + (Math.abs(this.d) <= HALF_WIDTH + 0.3 ? f.rampHeight : 0) - this.height
     Quaternion.RotationQuaternionFromAxisToRef(right, f.up, fwd, root.rotationQuaternion!)
 
     // Visual body roll (bike leans into turns), pitch under acceleration, wheel spin and steer.
@@ -214,7 +259,7 @@ export class Car {
     const ease = 1 - Math.exp(-8 * dt)
     this.roll += (targetRoll - this.roll) * ease
     this.model.body.rotation.z = this.roll
-    this.model.body.rotation.x += (clamp(-this.v * 0.0015, -0.05, 0.05) - this.model.body.rotation.x) * ease
+    this.model.body.rotation.x += (this.rampPitch + clamp(-this.v * 0.0015, -0.05, 0.05) - this.model.body.rotation.x) * ease
     for (const w of this.model.wheels) {
       w.node.rotation.x += (this.v / w.radius) * dt
       if (w.front) w.node.rotation.y = this.steerInput * 0.4

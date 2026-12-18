@@ -13,6 +13,8 @@ export interface RaceHud {
   /** 3, 2, 1 during the countdown, 0 briefly for "GO!", then null */
   countdown: number | null
   finished: boolean
+  markers: { x: number; z: number; paint: string; player: boolean }[]
+  nearby: { name: string; paint: string; gap: number; position: number }[]
 }
 
 export interface RaceResult {
@@ -139,9 +141,10 @@ export class Race {
       if (p.finish !== undefined && !this.results) this.results = this.standings(time)
     }
 
+    const order = [...this.racers].sort((a, b) => b.car.s - a.car.s || this.racers.indexOf(a) - this.racers.indexOf(b))
     const position = this.results
       ? this.results.findIndex((r) => r.player) + 1
-      : 1 + this.racers.filter((r) => r.car.s > p.car.s).length
+      : order.indexOf(p) + 1
     return {
       position,
       of: this.racers.length,
@@ -149,6 +152,10 @@ export class Race {
       laps: this.laps,
       countdown: this.clock < COUNTDOWN ? COUNTDOWN - Math.floor(this.clock) : this.clock < COUNTDOWN + 1 ? 0 : null,
       finished: p.finish !== undefined,
+      markers: this.racers.map(r => ({ x: r.car.position.x, z: r.car.position.z, paint: r.paint, player: r.player })),
+      nearby: this.racers.filter(r => !r.player)
+        .sort((a, b) => Math.abs(this.gap(p.car, a.car)) - Math.abs(this.gap(p.car, b.car))).slice(0, 3)
+        .map(r => ({ name: r.name, paint: r.paint, gap: this.gap(p.car, r.car), position: order.indexOf(r) + 1 })),
     }
   }
 
@@ -240,6 +247,8 @@ export class Race {
       for (let j = i + 1; j < all.length; j++) {
         const a = all[i].car
         const b = all[j].car
+        if (a.ghost > 0 || b.ghost > 0) continue
+        if (Math.abs(a.position.y - b.position.y) > 2.5) continue
         const ds = this.gap(a, b)
         const dd = b.d - a.d
         const ps = a.extentS + b.extentS - Math.abs(ds)

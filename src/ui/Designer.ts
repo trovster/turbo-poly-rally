@@ -15,7 +15,7 @@ const dir = (a: Cell, b: Cell) => ({ x: b.x - a.x, y: b.y - a.y })
 function readSaved(): { path: Cell[]; closed: boolean } | null {
   try {
     const s = JSON.parse(localStorage.getItem(STORE) ?? 'null')
-    const path: Cell[] = s.path.map(([x, y, l]: number[]) => ({ x, y, loop: l ? true : undefined }))
+    const path: Cell[] = s.path.map(([x, y, l, j]: number[]) => ({ x, y, loop: l ? true : undefined, jump: j ? true : undefined }))
     if (!path.every((c) => Number.isInteger(c.x) && Number.isInteger(c.y) && c.x >= 0 && c.y >= 0 && c.x < COLS && c.y < ROWS)) return null
     return { path, closed: !!s.closed && isClosed(path) }
   } catch {
@@ -26,7 +26,7 @@ function readSaved(): { path: Cell[]; closed: boolean } | null {
 /** The finished saved track, or null if there isn't a valid closed one. */
 export function savedTrack(crazy: boolean): Cell[] | null {
   const s = readSaved()
-  return s?.closed ? s.path.map((c) => ({ x: c.x, y: c.y, loop: crazy && c.loop ? true : undefined })) : null
+  return s?.closed ? s.path.map((c) => ({ x: c.x, y: c.y, loop: crazy && c.loop ? true : undefined, jump: crazy && c.jump ? true : undefined })) : null
 }
 
 const GRASS = ['#b4d68a', '#a9cf80']
@@ -116,10 +116,10 @@ export class Designer {
     this.refresh()
   }
 
-  /** The finished path, without loops when crazy mode is off. */
+  /** The finished path, without stunts when Crazy mode is off. */
   private cells(): Cell[] {
     const crazy = this.hooks.crazy()
-    return this.path.map((c) => ({ x: c.x, y: c.y, loop: crazy && c.loop ? true : undefined }))
+    return this.path.map((c) => ({ x: c.x, y: c.y, loop: crazy && c.loop ? true : undefined, jump: crazy && c.jump ? true : undefined }))
   }
 
   private get city() {
@@ -157,7 +157,7 @@ export class Designer {
 
   private save() {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ path: this.path.map((c) => (c.loop ? [c.x, c.y, 1] : [c.x, c.y])), closed: this.closed }))
+      localStorage.setItem(STORE, JSON.stringify({ path: this.path.map((c) => (c.jump ? [c.x, c.y, 0, 1] : c.loop ? [c.x, c.y, 1] : [c.x, c.y])), closed: this.closed }))
     } catch {
       /* private mode */
     }
@@ -177,7 +177,7 @@ export class Designer {
     this.say(
       this.closed
         ? crazy
-          ? 'Ready to race! Tap a straight bit of road to add a loop-the-loop'
+          ? 'Ready to race! Tap a straight: jump, loop, then clear'
           : 'Ready to race!'
         : n === 0
           ? 'Draw a road and join it back to the flag'
@@ -232,8 +232,8 @@ export class Designer {
   private onUp(e: PointerEvent) {
     const p = this.pos(e)
     const c = this.cellAt(p.x, p.y)
-    // Tap on a finished circuit: toggle a loop-the-loop.
-    if (this.closed && !this.drawing && c && this.down && same(c, this.down)) this.toggleLoop(c)
+    // Tap on a finished circuit: cycle through jump, loop and plain road.
+    if (this.closed && !this.drawing && c && this.down && same(c, this.down)) this.cycleStunt(c)
     this.cancel()
   }
 
@@ -243,18 +243,22 @@ export class Designer {
     this.down = undefined
   }
 
-  private toggleLoop(c: Cell) {
+  private cycleStunt(c: Cell) {
     if (!this.hooks.crazy()) return
     const i = this.path.findIndex((q) => same(q, c))
     if (i < 0) return
     const cell = this.path[i]
-    if (!isStraight(this.path, i)) return this.flash('Loops go on straight bits of road')
-    if (!cell.loop) {
+    if (!isStraight(this.path, i)) return this.flash('Jumps and loops go on straight bits of road')
+    if (!cell.loop && !cell.jump) {
       // Keep at least one plain straight for the start line.
-      const plain = this.path.filter((q, k) => k !== i && !q.loop && isStraight(this.path, k)).length
+      const plain = this.path.filter((q, k) => k !== i && !q.loop && !q.jump && isStraight(this.path, k)).length
       if (!plain) return this.flash('Leave one straight for the start')
     }
-    cell.loop = cell.loop ? undefined : true
+    if (cell.jump) {
+      cell.jump = undefined
+      cell.loop = true
+    } else if (cell.loop) cell.loop = undefined
+    else cell.jump = true
     this.refresh()
   }
 
@@ -326,7 +330,7 @@ export class Designer {
   /** Index of the cell that carries the start line (matches circuitSamples). */
   private startIndex() {
     if (!this.closed) return 0
-    return Math.max(0, this.path.findIndex((c, i) => isStraight(this.path, i) && !c.loop))
+    return Math.max(0, this.path.findIndex((c, i) => isStraight(this.path, i) && !c.loop && !c.jump))
   }
 
   /** Centre line through cell middles: straights, and quarter-circles at corners. */
@@ -517,7 +521,7 @@ export class Designer {
     ctx.restore()
   }
 
-  /** Loop-the-loop rings on loop cells; faint hints on straights that can take one. */
+  /** Ramp triangles, loop rings, and faint hints on straights that can hold a stunt. */
   private loops() {
     const { ctx, cell: s, path } = this
     path.forEach((c, i) => {
@@ -525,6 +529,19 @@ export class Designer {
       const x = PAD + (c.x + 0.5) * s
       const y = PAD + (c.y + 0.5) * s
       const r = s * 0.2
+      if (c.jump) {
+        ctx.beginPath()
+        ctx.moveTo(x - r, y + r * 0.7)
+        ctx.lineTo(x + r, y + r * 0.7)
+        ctx.lineTo(x + r, y - r)
+        ctx.closePath()
+        ctx.lineWidth = 5
+        ctx.strokeStyle = '#fff'
+        ctx.stroke()
+        ctx.fillStyle = '#ff4f8b'
+        ctx.fill()
+        return
+      }
       if (!c.loop) {
         if (i === this.startIndex()) return
         ctx.setLineDash([4, 6])

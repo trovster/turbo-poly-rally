@@ -27,9 +27,24 @@ export const PRESETS: { name: string; cells: Cell[]; loops: string[] }[] = [
   { name: 'Snail Shell', cells: poly([[0, 0], [8, 0], [8, 5], [2, 5], [2, 3], [6, 3], [6, 2], [0, 2]]), loops: ['4,0', '5,5'] },
 ]
 
-/** A preset as race cells (loop-the-loops only in crazy mode). */
-export const presetCells = (i: number, crazy: boolean): Cell[] =>
-  PRESETS[i].cells.map((c) => ({ x: c.x, y: c.y, loop: crazy && PRESETS[i].loops.includes(key(c)) ? true : undefined }))
+/** Add a jump while preserving a plain straight for the start line and the existing loops. */
+function addJump(path: Cell[]): Cell[] {
+  const start = path.findIndex((c, i) => isStraight(path, i) && !c.loop)
+  const available = path.map((_, i) => i).filter(i => i !== start && !path[i].loop && isStraight(path, i))
+  const roomy = available.filter(i => [-1, 1].every(o => {
+    const k = (i + o + path.length) % path.length
+    return isStraight(path, k) && !path[k].loop
+  }))
+  const choices = roomy.length ? roomy : available
+  const jump = choices[Math.floor(choices.length / 2)]
+  return path.map((c, i) => ({ ...c, jump: i === jump ? true : undefined }))
+}
+
+/** A preset as race cells; jumps and loops are enabled only in Crazy mode. */
+export const presetCells = (i: number, crazy: boolean): Cell[] => {
+  const path = PRESETS[i].cells.map((c) => ({ x: c.x, y: c.y, loop: crazy && PRESETS[i].loops.includes(key(c)) ? true : undefined }))
+  return crazy ? addJump(path) : path
+}
 
 const W = 9 // unit squares across (corners are the 10 × 6 cell centres)
 const H = 5
@@ -89,7 +104,8 @@ function addLoops(path: Cell[], rand: () => number): Cell[] {
   const ok = path.map((_, i) => [i, (i + 1) % n, (i + n - 1) % n].every((k) => isStraight(path, k)))
   const picks: number[] = []
   const pool = path.map((_, i) => i).filter((i) => ok[i])
-  for (let want = 1 + Math.floor(rand() * 2); want > 0 && pool.length; want--) {
+  const straights = path.filter((_, i) => isStraight(path, i)).length
+  for (let want = Math.min(straights - 2, 1 + Math.floor(rand() * 2)); want > 0 && pool.length; want--) {
     const i = pool.splice(Math.floor(rand() * pool.length), 1)[0]
     picks.push(i)
     for (let k = pool.length - 1; k >= 0; k--) if (Math.abs(pool[k] - i) < 3 || n - Math.abs(pool[k] - i) < 3) pool.splice(k, 1)
@@ -117,7 +133,7 @@ export function randomCells(seed: number, crazy: boolean): Cell[] {
     }
     const path = outline(squares)
     if (!path || path.length < 18 || path.length > 34 || corners(path) < 6 || longestStraight(path) < 3 || !isClosed(path)) continue
-    return crazy ? addLoops(path, rand) : path
+    return crazy ? addJump(addLoops(path, rand)) : path
   }
   return presetCells(Math.floor(rand() * PRESETS.length), crazy) // ponytail: ~never hit; fine
 }

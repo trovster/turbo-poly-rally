@@ -109,19 +109,23 @@ h1 {
   display: flex;
   align-items: center;
   flex: none;
+  width: min(calc(100% - 136px), 960px);
 }
 .steps .dash {
+  flex: none;
   width: clamp(10px, 2vw, 28px);
   height: 5px;
   border-radius: 3px;
   background: #fbf3e466;
 }
 .stp {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 64px;
-  padding: 6px 20px 6px 8px;
+  padding: 6px 12px 6px 8px;
   border-radius: 32px;
   background: #fbf3e4a6;
   text-align: left;
@@ -144,9 +148,13 @@ h1 {
   font-weight: 700;
   opacity: 0.7;
 }
+.stp > span:last-child {
+  min-width: 0;
+  flex: 1;
+}
 .stp b {
   display: block;
-  max-width: 150px;
+  max-width: 100%;
   overflow: hidden;
   font-size: 18px;
   white-space: nowrap;
@@ -305,11 +313,6 @@ h1 {
   display: block;
   font-size: clamp(24px, 4vh, 34px);
 }
-.card small {
-  display: block;
-  font-size: clamp(14px, 2vh, 18px);
-  opacity: 0.7;
-}
 .tilt-l {
   transform: rotate(-3deg);
 }
@@ -328,10 +331,13 @@ h1 {
   /* the menu tint would also tint the turntable windows */
   background: linear-gradient(#3b2a6bcc, #3b2a6b00 90px);
 }
+.menu[data-step='vehicle'] .m-body {
+  padding: clamp(18px, 3vh, 32px) 8px clamp(24px, 4vh, 40px);
+}
 .s-vehicle {
   grid-template-columns: 1fr 1fr;
   grid-template-rows: 1fr 1fr;
-  gap: clamp(12px, 2.2vh, 22px);
+  gap: clamp(24px, 3.5vh, 36px) clamp(24px, 3vw, 40px);
   width: min(100%, 1140px);
   height: 100%;
   max-height: 760px;
@@ -361,7 +367,7 @@ h1 {
 .veh .info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   padding-right: 10px;
 }
 .veh b {
@@ -375,8 +381,8 @@ h1 {
 .stats {
   display: flex;
   flex-direction: column;
-  gap: clamp(4px, 1vh, 9px);
-  margin-top: clamp(6px, 1.6vh, 14px);
+  gap: clamp(3px, 0.65vh, 6px);
+  margin-top: clamp(5px, 1vh, 10px);
 }
 .stat em {
   display: block;
@@ -387,7 +393,7 @@ h1 {
 }
 .bar {
   display: block;
-  height: 12px;
+  height: 10px;
   border-radius: 6px;
   background: #3b2a6b1f;
 }
@@ -455,9 +461,18 @@ h1 {
   font-weight: 800;
   font-size: 20px;
 }
-.lapchip {
-  min-width: 60px;
-  padding: 0 14px;
+.lapset .lapchip {
+  --lap-size: clamp(48px, 5.8vw, 60px);
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--lap-size);
+  width: var(--lap-size);
+  height: var(--lap-size);
+  min-width: var(--lap-size);
+  min-height: var(--lap-size);
+  padding: 0;
+  border-radius: 50%;
+  line-height: 1;
   font-size: 26px;
   opacity: 0.85;
 }
@@ -1872,7 +1887,6 @@ h2 {
     transform: translateY(-4px) scale(1.02);
   }
   .trk:hover,
-  .toggle:hover,
   .stp:hover,
   .chip:hover {
     transform: translateY(-4px) scale(1.04);
@@ -1896,7 +1910,6 @@ h2 {
 .card:active,
 .veh:active,
 .trk:active,
-.toggle:active,
 .stp:active,
 .chip:active,
 .st-btn:active {
@@ -1909,6 +1922,91 @@ h2 {
   transform: translateY(5px);
   filter: none;
 }
+
+/* Weather controls and driving overlays. */
+.conditions {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+  width: 100%;
+}
+.condition-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cream);
+  font-size: 15px;
+  font-weight: 800;
+}
+.condition-group > span { margin-right: 6px; }
+.condition-group button {
+  min-width: 66px;
+  min-height: 42px;
+  padding: 6px 14px;
+  border-radius: 22px;
+  background: #fbf3e42e;
+  transition: background 0.15s, color 0.15s;
+}
+.condition-group button[aria-pressed='true'] {
+  background: var(--cream);
+  color: var(--deep);
+  box-shadow: 0 0 0 3px var(--orange);
+}
+.power-timers {
+  display: none;
+  align-self: stretch;
+  margin: -8px -20px -8px 10px;
+  border-radius: 0 30px 30px 0;
+  overflow: hidden;
+}
+.boost-timer,
+.ghost-timer {
+  display: none;
+  align-items: baseline;
+  gap: 4px;
+  padding: 8px 14px;
+  background: #ffd23f;
+  color: #3b2a6b;
+}
+.hud.boosting .power-timers,
+.hud.ghosting .power-timers,
+.hud.ghosting .ghost-timer,
+.hud.boosting .boost-timer { display: flex; }
+.power-timers b { min-width: 3ch; font-size: 24px; }
+.ghost-timer { background: #8eeeff; }
+.hud.ghosting .pill { box-shadow: 0 0 0 2px #8eeeff, 0 0 24px #8eeeff77; }
+.hud.phasing .pop { color: #8eeeff; font-size: 36px; font-weight: 900; white-space: nowrap; }
+.sound-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.sound-toggle svg { width: 20px; height: 20px; flex: none; }
+.condition-group .sound-toggle { min-width: 140px; }
+.toggle:hover { filter: brightness(1.025); }
+.toggle:active { filter: brightness(0.97); }
+.extras .lights[aria-pressed='true'] { background: #ffd23f; color: var(--deep); }
+.hud.repairing .pop { color: #58edac; font-size: 36px; font-weight: 900; white-space: nowrap; }
+.race-map,
+.nearby {
+  display: none;
+  position: absolute;
+  bottom: calc(var(--sab) + 22px);
+  padding: 12px 14px;
+  border-radius: 22px;
+  background: #251d42dc;
+  color: var(--cream);
+  box-shadow: 0 4px 14px #1d124066;
+}
+.hud.racing .race-map,
+.hud.racing .nearby { display: block; }
+.race-map { right: calc(var(--sar) + 22px); width: clamp(170px, 19vw, 220px); }
+.race-map svg { display: block; width: 100%; max-height: 150px; }
+.race-map > small,
+.nearby > small { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.75; }
+.nearby { left: calc(var(--sal) + 22px); min-width: 210px; }
+.nearby > div { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; }
+.nearby i { width: 8px; height: 8px; border-radius: 50%; }
+.nearby span { font-variant-numeric: tabular-nums; opacity: 0.8; }
+body.touch .race-map,
+body.touch .nearby { bottom: calc(var(--sab) + 214px); }
+body.touch .nearby { bottom: calc(var(--sab) + 352px); }
 
 /* short landscape screens (iPad with browser chrome, phones) */
 @media (max-height: 700px) {

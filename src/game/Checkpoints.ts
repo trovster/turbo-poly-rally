@@ -6,7 +6,7 @@ import type { CheckpointHud, CheckpointResult } from './Game'
 
 const SPACING = 1000 // metres between gates
 const COUNTDOWN = 3
-const PER_LEVEL = 5 // gates per level
+const PER_LEVEL = 3 // gates per level
 const WALL = 1.1 // as Car: the roadside wall is this far beyond roadsideLimit
 
 /** Level 1, 2, 3...: a new one every PER_LEVEL gates. */
@@ -74,8 +74,12 @@ export class Checkpoints {
 
   /** The first s at or after `s` where a gate can stand: not on a boost pad or loop. */
   private clear(s: number) {
-    while ([0, 6, 12].some((o) => this.road.frameAt(s + o).feature)) s += 6
-    return s
+    for (;;) {
+      // Gates sit beyond the rendered sections; frameAt alone extrapolates past generated samples.
+      this.road.generateTo(s + 12)
+      if (![0, 6, 12].some((o) => this.road.frameAt(s + o).feature)) return s
+      s += 6
+    }
   }
 
   private put(g: { s: number; mesh: InstancedMesh }) {

@@ -7,7 +7,7 @@ export type TrafficKind = 'hatch' | 'van' | 'bus'
 
 /** Menu labels; keep in step with STATS in Car.ts. */
 export const VEHICLES: Record<VehicleKind, { name: string; blurb: string; color: string }> = {
-  sports: { name: 'Sports car', blurb: 'Fastest, grippy', color: '#ff4f8b' },
+  sports: { name: 'Sports car', blurb: 'Fast and grippy', color: '#ff4f8b' },
   pickup: { name: 'Pick-up truck', blurb: 'Tough and drifty', color: '#2f5be0' },
   bike: { name: 'Motorbike', blurb: 'Quick and nimble', color: '#ff9a1f' },
   f1: { name: 'Racing car', blurb: 'Fastest of all, very grippy', color: '#e8343c' },
@@ -24,8 +24,8 @@ export interface VehicleModel {
   wheels: { node: TransformNode; radius: number; front: boolean }[]
   /** Brake lights bright while braking, dim otherwise. */
   setBraking(on: boolean): void
-  /** Headlights flashed (bright, with a visible glare) while on, normal otherwise. Cheap to call every frame. */
-  setHeadlights(flash: boolean): void
+  /** Dipped headlights, or brighter high beams while flashing. */
+  setHeadlights(on: boolean, flash?: boolean): void
 }
 
 const sides = [-1, 1]
@@ -185,7 +185,8 @@ function vehicleLights(scene: Scene, parent: TransformNode) {
   let halo: Mesh
   const lamps: Point[] = []
   let glare: Mesh | undefined
-  let flashing = false
+  let lightState = -1
+  let lampMaterial: StandardMaterial | undefined
 
   function head(x: number, y: number, z: number) {
     lamps.push([x, y, z])
@@ -206,6 +207,7 @@ function vehicleLights(scene: Scene, parent: TransformNode) {
       const glow = new StandardMaterial('lamps', scene)
       glow.disableLighting = true
       glow.emissiveColor = Color3.White()
+      lampMaterial = glow
       front.merge('lights', parent, glow)
     }
     rear.merge('tailLights', parent, brakes)
@@ -220,12 +222,16 @@ function vehicleLights(scene: Scene, parent: TransformNode) {
     halo.isVisible = on
   }
 
-  function setHeadlights(flash: boolean) {
-    if (flashing === flash) return
-    flashing = flash
+  function setHeadlights(on: boolean, flash = false) {
+    const state = flash ? 2 : on ? 1 : 0
+    if (lightState === state) return
+    lightState = state
+    if (lampMaterial) lampMaterial.emissiveColor.setAll(state ? 1 : 0.22)
+    if (!state && !glare) return
     // Car and Traffic measure the whole hierarchy at spawn, including invisible meshes.
     glare ??= headlightGlare(scene, parent, lamps)
-    glare.isVisible = flash
+    glare.isVisible = state > 0
+    glare.material!.alpha = flash ? 1 : 0.35
   }
 
   return { front, head, tail, merge, setBraking, setHeadlights }

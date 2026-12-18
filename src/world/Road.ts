@@ -1,8 +1,10 @@
 import { Color3, InstancedMesh, Mesh, MeshBuilder, Scene, StandardMaterial, TransformNode, Vector3, VertexData } from '@babylonjs/core'
-import { type Environment, hex, makeProp, place } from './Environment'
+import { type Environment, box, hex, makeProp, place } from './Environment'
 
 export const HALF_WIDTH = 7
 export const STEP = 3
+export const JUMP_HEIGHT = 3.6
+export const JUMP_LENGTH = 18
 export const PER_SECTION = 40 // 120 m per section
 const AHEAD = 6
 const BEHIND = 2
@@ -32,8 +34,10 @@ export interface Sample {
   up: Vector3
   /** horizontal curvature, positive = bending right */
   curvature: number
-  /** optional marker for special pieces: 'boost' pad, 'loop', 'junction' mouth */
+  /** optional marker for special pieces: 'boost', 'jump', 'loop', 'junction' */
   feature?: string
+  /** Height of a take-off ramp above the ordinary road surface. */
+  ramp?: number
   /** junction mouth on this side of the road: -1 left, 1 right, 2 both */
   junction?: -1 | 1 | 2
   /** for loop samples: the ground-level stand-in that scenery decorates around */
@@ -43,6 +47,7 @@ export interface Sample {
 export interface Pickup {
   node: InstancedMesh
   taken: boolean
+  kind: 'boost' | 'repair' | 'ghost'
 }
 
 export interface Section {
@@ -66,6 +71,7 @@ export interface Junction {
 export interface RoadOptions {
   /** boost pads, power-ups and loop-the-loops */
   crazy?: boolean
+  damage?: boolean
   /** a closed, pre-built circuit (from the track designer) instead of the endless road */
   circuit?: Sample[]
   /** side roads at junctions (endless road only; default true) */
@@ -87,6 +93,7 @@ interface Step {
   curvature: number
   lateral: number
   feature?: string
+  ramp?: number
   junction?: -1 | 1 | 2
   centre?: boolean
 }
@@ -177,9 +184,13 @@ export class RandomTrack {
     this.straight(6)
     this.straight(5, { feature: 'boost' })
     this.straight(5)
-    if (this.rand() < 0.6) {
+    const stunt = this.rand()
+    if (stunt < 0.45) {
       this.script.push(...loopSteps(this.yaw))
       this.straight(10)
+    } else if (stunt < 0.9) {
+      for (let i = 0; i <= JUMP_LENGTH / STEP; i++) this.straight(1, { feature: 'jump', ramp: JUMP_HEIGHT * i * STEP / JUMP_LENGTH })
+      this.straight(24, { feature: 'jump' }) // reserve the landing zone before the next bend, junction or gate
     }
   }
 
@@ -202,13 +213,15 @@ export class Strips {
   normals: number[] = []
   colors: number[] = []
   indices: number[] = []
-  constructor(samples: Sample[]) {
+  private ramps: boolean
+  constructor(samples: Sample[], ramps = false) {
     this.samples = samples
+    this.ramps = ramps
   }
 
   point(i: number, d: number, h: number): Vector3 {
     const p = this.samples[i]
-    return p.pos.add(p.right.scale(d)).addInPlace(p.up.scale(h))
+    return p.pos.add(p.right.scale(d)).addInPlace(p.up.scale(h + (this.ramps ? p.ramp ?? 0 : 0)))
   }
 
   quad(a: Vector3, b: Vector3, c: Vector3, e: Vector3, n: Vector3, color: Color3) {
@@ -323,7 +336,7 @@ export class Path {
       const last = this.samples[this.samples.length - 1]
       if (last) this.pos.addInPlace(last.tangent.add(tangent).scale(STEP / 2)).addInPlace(right.scale(g.lateral))
       const s = last ? last.s + STEP : 0
-      const sample: Sample = { s, pos: this.pos.clone(), tangent, right, up, curvature: g.curvature, feature: g.feature, junction: g.junction }
+      const sample: Sample = { s, pos: this.pos.clone(), tangent, right, up, curvature: g.curvature, feature: g.feature, ramp: g.ramp, junction: g.junction }
       if (g.centre && g.junction) {
         for (const side of g.junction === 2 ? ([-1, 1] as const) : [g.junction]) this.junctions.push({ s, index: this.end, side })
       }
@@ -365,6 +378,7 @@ export class Path {
       up: Vector3.Cross(tangent, right).normalize(),
       curvature: a.curvature + (b.curvature - a.curvature) * t,
       feature: t < 0.5 ? a.feature : b.feature,
+      rampHeight: (a.ramp ?? 0) + ((b.ramp ?? 0) - (a.ramp ?? 0)) * t,
     }
   }
 
@@ -392,10 +406,13 @@ export class Road {
   env: Environment
   seed: number
   crazy: boolean
+  damage: boolean
   material: StandardMaterial
   paths: Path[] = []
   active: Path
   private pickupSource?: Mesh
+  private repairSource?: Mesh
+  private ghostSource?: Mesh
   /** which way along the active road the car is travelling, and where it was last frame */
   private dir = 1
   private lastS = 0
@@ -407,6 +424,7 @@ export class Road {
     this.env = env
     this.seed = seed
     this.crazy = !!options.crazy
+    this.damage = !!options.damage
     this.material = new StandardMaterial('roadMat', scene)
     this.material.specularColor = Color3.Black()
     this.material.backFaceCulling = false
@@ -451,6 +469,14 @@ export class Road {
   }
   frameAt(s: number) {
     return this.active.frameAt(s)
+  }
+
+  /** Generate the real road through s before placing distant objects on it. */
+  generateTo(s: number) {
+    const path = this.active
+    if (path.closed) return
+    const end = Math.ceil(s / path.step) + 2
+    if (path.end < end) path.generate(end - path.end)
   }
 
   /** Add (or remove) a sample in the clearance index. */
@@ -689,7 +715,7 @@ export class Road {
     const ground = samples.map((p) => p.flat ?? p)
     const root = new TransformNode('section' + k, this.scene)
     const section: Section = { index: k, samples: ground, root, rand: rng(path.seed * 7919 + k), road: path, pickups: [] }
-    const strips = new Strips(samples)
+    const strips = new Strips(samples, true)
     const { asphalt, lines } = this.env.road
     const hw = HALF_WIDTH
     const open = (side: -1 | 1) => (i: number) => [samples[i].junction, samples[i + 1].junction].some((j) => j === side || j === 2)
@@ -703,15 +729,15 @@ export class Road {
       for (let d = 0.6; d < hw - 0.5; d += 1.2) strips.quad(p(0.1, d), p(0.25, d), p(0.25, d + 0.7), p(0.1, d + 0.7), samples[0].up, lines)
     }
     this.features(path, samples, strips, section)
-    const hasLoop = ground.some((p, i) => p !== samples[i])
-    const envStrips = hasLoop ? new Strips(ground) : strips
+    const elevated = ground.some((p, i) => p !== samples[i] || p.ramp !== undefined)
+    const envStrips = elevated ? new Strips(ground) : strips
     this.env.decorate(section, envStrips)
     strips.build('road' + k, this.scene, this.material, root)
-    if (hasLoop) envStrips.build('verge' + k, this.scene, this.material, root)
+    if (elevated) envStrips.build('verge' + k, this.scene, this.material, root)
     path.sections.set(k, section)
   }
 
-  /** Boost-pad stripes, loop walls and floating power-ups. */
+  /** Boost-pad stripes, marked take-off ramps, loop walls and floating power-ups. */
   private features(path: Path, samples: Sample[], strips: Strips, section: Section) {
     const yellow = hex('#ffd23f')
     const orange = hex('#ff7a1a')
@@ -721,12 +747,21 @@ export class Road {
     for (let i = 0; i < samples.length - 1; i++) {
       const a = samples[i]
       const b = samples[i + 1]
+      if (a.ramp !== undefined || b.ramp !== undefined) {
+        for (const side of [-1, 1]) {
+          const d = side * hw
+          const topA = strips.point(i, d, 0)
+          const topB = strips.point(i + 1, d, 0)
+          strips.quad(topA.subtract(a.up.scale(a.ramp ?? 0)), topB.subtract(b.up.scale(b.ramp ?? 0)), topB, topA, a.right.scale(side), orange)
+          strips.quad(strips.point(i, d, 0.045), strips.point(i + 1, d, 0.045), strips.point(i + 1, d - side * 0.5, 0.045), strips.point(i, d - side * 0.5, 0.045), a.up, Math.round(a.s / path.step) % 2 ? pink : white)
+        }
+      }
       if (a.feature === 'boost') {
         // one forward-pointing chevron per sample, alternating colours
         const p = (t: number, d: number) => Vector3.Lerp(strips.point(i, d, 0.04), strips.point(i + 1, d, 0.04), t)
         const c = Math.round(a.s / path.step) % 2 ? orange : yellow
-        strips.quad(p(-0.3, -4.5), p(0.2, -4.5), p(0.9, 0), p(0.4, 0), a.up, c)
-        strips.quad(p(0.4, 0), p(0.9, 0), p(0.2, 4.5), p(-0.3, 4.5), a.up, c)
+        strips.quad(p(-0.3, -6.2), p(0.2, -6.2), p(0.9, -3.5), p(0.4, -3.5), a.up, c)
+        strips.quad(p(0.4, -3.5), p(0.9, -3.5), p(0.2, -0.8), p(-0.3, -0.8), a.up, c)
       }
       if (a.feature === 'loop' || b.feature === 'loop') {
         const c = Math.round(a.s / path.step) % 2 ? pink : white
@@ -747,19 +782,50 @@ export class Road {
       }
     }
     // (A circuit's last section can be only a few samples long: no power-ups there.)
-    if (!this.crazy || section.index === 0 || samples.length < 12) return
-    for (let n = 0; n < 2; n++) {
-      const i = 4 + Math.floor(section.rand() * (samples.length - 8))
-      const p = samples[i]
-      if (p.feature) continue
-      const d = [-3.5, 0, 3.5][Math.floor(section.rand() * 3)]
-      const node = place(this.pickupMesh(), section.root, p.pos.add(p.right.scale(d)).addInPlace(p.up.scale(1.3)))
-      node.unfreezeWorldMatrix()
-      section.pickups.push({ node, taken: false })
-    }
+    if ((!this.crazy && !this.damage) || section.index === 0 || samples.length < 12) return
+    // At most one pickup per section, and most sections have none (previously two every 120 m).
+    if (section.rand() > (this.damage ? 0.38 : 0.24)) return
+    const i = 4 + Math.floor(section.rand() * (samples.length - 8))
+    const p = samples[i]
+    if (p.feature) return
+    const roll = section.rand()
+    const kind: Pickup['kind'] = !this.crazy || (this.damage && roll < 0.45) ? 'repair' : roll < (this.damage ? 0.72 : 0.55) ? 'boost' : 'ghost'
+    const d = [-3.5, 3.5][Math.floor(section.rand() * 2)]
+    const node = place(this.pickupMesh(kind), section.root, p.pos.add(p.right.scale(d)).addInPlace(p.up.scale(1.3)))
+    node.unfreezeWorldMatrix()
+    section.pickups.push({ node, taken: false, kind })
   }
 
-  private pickupMesh() {
+  private pickupMesh(kind: Pickup['kind']) {
+    if (kind === 'ghost') {
+      if (!this.ghostSource) {
+        const head = MeshBuilder.CreateSphere('ghostHead', { diameter: 1.3, segments: 8 }, this.scene)
+        head.position.y = 0.4
+        const body = MeshBuilder.CreateCylinder('ghostBody', { height: 0.9, diameterTop: 1.25, diameterBottom: 1.5, tessellation: 8 }, this.scene)
+        body.position.y = -0.15
+        this.ghostSource = makeProp(this.scene, 'ghostPickup', [
+          [head, '#8eeeff'], [body, '#8eeeff'],
+          [box(0.15, 0.2, 0.12, -0.23, 0.35, -0.58), '#2b2540'],
+          [box(0.15, 0.2, 0.12, 0.23, 0.35, -0.58), '#2b2540'],
+        ])
+        const mat = new StandardMaterial('ghostPickupMat', this.scene)
+        mat.emissiveColor.set(0.45, 0.8, 0.9)
+        this.ghostSource.material = mat
+      }
+      return this.ghostSource
+    }
+    if (kind === 'repair') {
+      if (!this.repairSource) {
+        this.repairSource = makeProp(this.scene, 'repairPickup', [
+          [MeshBuilder.CreateBox('repairV', { width: 0.55, height: 1.8, depth: 0.55 }, this.scene), '#58edac'],
+          [MeshBuilder.CreateBox('repairH', { width: 1.8, height: 0.55, depth: 0.55 }, this.scene), '#58edac'],
+        ])
+        const mat = new StandardMaterial('repairMat', this.scene)
+        mat.emissiveColor.set(0.3, 0.75, 0.5)
+        this.repairSource.material = mat
+      }
+      return this.repairSource
+    }
     if (!this.pickupSource) {
       const gem = MeshBuilder.CreatePolyhedron('gem', { type: 1, size: 0.9 })
       gem.scaling.y = 1.4

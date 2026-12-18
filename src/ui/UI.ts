@@ -7,12 +7,14 @@ import { circuitSamples, type Cell } from '../world/Circuit'
 import { PRESETS, presetCells, randomCells } from '../world/Tracks'
 import { Designer, savedTrack } from './Designer'
 import { Showroom } from './Showroom'
+import { RaceRadar } from './RaceRadar'
+import type { WeatherKind } from '../world/Weather'
 
 type State = 'menu' | 'race' | 'paused' | 'design' | 'results' | 'stats'
 /** Start menu steps, in order. */
 export type Step = 'mode' | 'world' | 'vehicle' | 'options'
 const STEPS: Step[] = ['mode', 'world', 'vehicle', 'options']
-const STEP_NAMES: Record<Step, string> = { mode: 'Mode', world: 'World', vehicle: 'Car', options: 'Options' }
+const STEP_NAMES: Record<Step, string> = { mode: 'Mode', world: 'World', vehicle: 'Vehicle', options: 'Options' }
 
 const MODES: Record<Mode, { name: string; blurb: string; icon: string; color: string }> = {
   free: { name: 'Free drive', blurb: 'Go any way you like', icon: '&#128739;&#65039;', color: '#6fc35a' },
@@ -21,7 +23,7 @@ const MODES: Record<Mode, { name: string; blurb: string; icon: string; color: st
 }
 /** On/off options on the Options step, for every mode (tilt only on touch screens). */
 const TOGGLES = {
-  crazy: { name: 'Crazy mode', blurb: 'Boosts, power-ups &amp; loops', icon: '&#9889;' },
+  crazy: { name: 'Crazy mode', blurb: 'Boosts, jumps &amp; loops', icon: '&#9889;' },
   traffic: { name: 'Traffic', blurb: 'Cars, vans &amp; buses', icon: '&#128652;' },
   damage: { name: 'Damage', blurb: 'Too many crashes ends it', icon: '&#128165;' },
   tilt: { name: 'Tilt to steer', blurb: 'Turn it like a wheel', icon: '&#128241;' },
@@ -35,6 +37,9 @@ interface Choices extends Record<Toggle, boolean> {
   vehicle: VehicleKind
   mode: Mode
   laps: number
+  weather: WeatherKind
+  night: boolean
+  muted: boolean
   /** 'mine' = the saved designer track, 'random' = randomCells(seed), otherwise a preset index */
   track: string
 }
@@ -53,11 +58,11 @@ const miniMap = (cells: Cell[]) => {
   return `<svg viewBox="${x0} ${y0} ${w} ${h}" aria-hidden="true"><polygon points="${pts}" fill="none" stroke="#fff" stroke-width="0.95" stroke-linejoin="round"/><polygon points="${pts}" fill="none" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/></svg>`
 }
 
-const ASSETS = import.meta.env.BASE_URL + 'assets/'
+const ASSETS = import.meta.env.BASE_URL + 'assets/img/'
 
-const WORLDS: Record<EnvKind, { name: string; place: string; img: string }> = {
-  city: { name: 'City', place: 'Grimsby & Cleethorpes', img: ASSETS + 'postcard-grimsby.jpg' },
-  countryside: { name: 'Countryside', place: 'Laceby', img: ASSETS + 'postcard-laceby.jpg' },
+const WORLDS: Record<EnvKind, { name: string; img: string }> = {
+  city: { name: 'City', img: ASSETS + 'city.webp' },
+  countryside: { name: 'Countryside', img: ASSETS + 'countryside.webp' },
 }
 
 const STORE = 'endless-racer'
@@ -86,6 +91,7 @@ const statBars = (k: VehicleKind) =>
       ['Speed', 'topSpeed'],
       ['Acceleration', 'accel'],
       ['Grip', 'grip'],
+      ['Strength', 'strength'],
     ] as const
   )
     .map(([label, f]) => {
@@ -106,6 +112,7 @@ const stripes = (n: number) =>
 const handbrakeIcon = `<svg viewBox="0 0 48 48"><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M13 9a19 19 0 0 0 0 30M35 9a19 19 0 0 1 0 30"/></g><text x="24" y="32" text-anchor="middle" font-size="24" font-weight="900" fill="#fff" font-family="system-ui,sans-serif">P</text></svg>`
 /** Speaker with sound waves. */
 const hornIcon = `<svg viewBox="0 0 48 48"><path d="M7 19h7l13-9v28l-13-9H7z" fill="#fff"/><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M33 18a8 8 0 0 1 0 12M38 13a15 15 0 0 1 0 22"/></g></svg>`
+const soundOffIcon = `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 19h7l13-9v28l-13-9H7z" fill="currentColor"/><path d="m34 18 10 12m0-12L34 30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>`
 /** Headlamp with beams (the main-beam symbol). */
 const flashIcon = `<svg viewBox="0 0 48 48"><path d="M24 11c9 0 16 5 16 13s-7 13-16 13z" fill="#fff"/><g stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M6 15h12M6 22h12M6 29h12M6 36h12"/></g></svg>`
 const kbd = (k: string) => `<kbd>${k}</kbd>`
@@ -133,11 +140,14 @@ const store = (key: string, value: unknown) => {
 export class UI {
   private state: State = 'menu'
   private step: Step = 'mode'
-  private c: Choices = { env: 'city', vehicle: 'sports', mode: 'free', laps: 3, track: '0', crazy: false, traffic: false, damage: false, tilt: false }
+  private c: Choices = { env: 'city', vehicle: 'sports', mode: 'free', laps: 3, track: '0', crazy: false, traffic: false, damage: false, tilt: false, weather: 'clear', night: false, muted: false }
   private seed = Math.floor(Math.random() * 1e9)
   private preview?: { seed: number; cells: Cell[] }
+  private trackMarkup = ''
+  private randomMarkup = ''
   private designer: Designer
   private showroom: Showroom
+  private radar: RaceRadar
   private menu: HTMLElement
   private hudEl: HTMLElement
   private lap: HTMLElement
@@ -178,6 +188,10 @@ export class UI {
     if (saved.vehicle in VEHICLES) c.vehicle = saved.vehicle
     if (saved.mode in MODES) c.mode = saved.mode
     if (LAPS.includes(saved.laps)) c.laps = saved.laps
+    if (['clear', 'rain', 'fog', 'snow'].includes(saved.weather)) c.weather = saved.weather
+    c.night = saved.night === true
+    c.muted = saved.muted === true
+    this.game.setMuted(c.muted)
     if (saved.track === 'mine' || saved.track === 'random' || PRESETS[saved.track]) c.track = String(saved.track)
     for (const k of Object.keys(TOGGLES) as Toggle[]) c[k] = saved[k] === true
     // Traffic used to be a mode.
@@ -186,6 +200,7 @@ export class UI {
     this.root.id = 'ui'
     this.root.innerHTML = this.template()
     document.body.append(this.root)
+    this.radar = new RaceRadar(this.root)
     this.menu = $(this.root, '.menu')
     this.mph = $(this.root, '.mph')
     this.mi = $(this.root, '.mi')
@@ -221,7 +236,12 @@ export class UI {
       game.engine,
       [...this.root.querySelectorAll<HTMLElement>('.veh')].map((b) => ({ el: $(b, '.view'), kind: b.dataset.vehicle as VehicleKind })),
     )
-    this.game.onPickup = () => this.retrigger('popping')
+    this.game.onPickup = (kind) => {
+      $(this.root, '.pop').textContent = kind === 'repair' ? '+35% health' : kind === 'ghost' ? 'Ghost mode!' : '⚡'
+      this.hudEl.classList.toggle('repairing', kind === 'repair')
+      this.hudEl.classList.toggle('phasing', kind === 'ghost')
+      this.retrigger('popping')
+    }
     this.game.onRaceEnd = (r) => this.showResults(r)
     this.game.onCheckpoint = (bonus) => this.cheerUp('bonus', bonus)
     this.game.onLevel = (level) => this.cheerUp('level', level)
@@ -250,7 +270,7 @@ export class UI {
         const w = WORLDS[k]
         return `<button class="card ${i ? 'tilt-r' : 'tilt-l'}" data-env="${k}" aria-pressed="false">
           <img src="${w.img}" alt="" draggable="false" />
-          <span class="cap"><b>${w.name}</b><small>${w.place}</small></span>
+          <span class="cap"><b>${w.name}</b></span>
           <span class="tick">&#10003;</span>
         </button>`
       })
@@ -281,6 +301,11 @@ export class UI {
           <div class="step s-world">${worlds}</div>
           <div class="step s-vehicle">${vehicles}</div>
           <div class="step s-options">
+            <div class="conditions">
+              <div class="condition-group"><span>Weather</span><button data-weather="clear">Clear</button><button data-weather="rain">Rain</button><button data-weather="fog">Fog</button><button data-weather="snow">Snow</button></div>
+              <div class="condition-group"><span>Time</span><button data-night="false">Day</button><button data-night="true">Night</button></div>
+              <div class="condition-group"><button class="sound-toggle" aria-pressed="true">Sound on</button></div>
+            </div>
             <div class="opt-top">
               <div class="toggles">${toggles}</div>
               <div class="laps"><span class="lbl">Laps</span><span class="lapset">${laps}</span></div>
@@ -292,7 +317,7 @@ export class UI {
         </div>
         <div class="m-foot">
           <button class="alt m-back">&#8249; Back</button>
-          <p class="hint">Enter next &middot; Esc back &middot; Arrows or WASD drive &middot; Space handbrake &middot; H horn &middot; F flash &middot; P pause</p>
+          <p class="hint">Enter next &middot; Esc back &middot; Arrows or WASD drive &middot; Space handbrake &middot; H horn &middot; L lights &middot; F flash &middot; P pause</p>
           <button class="start m-next">Next &#8250;</button>
         </div>
       </section>
@@ -307,10 +332,11 @@ export class UI {
         <div class="count" aria-live="polite"></div>
         <div class="cheer" aria-live="polite"></div>
         <div class="boost">BOOST!</div><div class="wrong">Wrong way! &#8634;</div><div class="pop">&#9889;</div>
-        <div class="pill"><b class="mph">0</b><small>mph</small><span class="sep"></span><span class="mi">0.00</span><small>mi</small></div>
+        <div class="race-map"></div><div class="nearby"></div>
+        <div class="pill"><b class="mph">0</b><small>mph</small><span class="sep"></span><span class="mi">0.00</span><small>mi</small><span class="power-timers"><span class="boost-timer"><span>⚡</span><b>0.0</b><small>s</small></span><span class="ghost-timer"><span>👻</span><b>0.0</b><small>s</small></span></span></div>
         <button class="round pause-btn" aria-label="Pause"><svg viewBox="0 0 48 48"><path d="M16 11v26M32 11v26" stroke="#fff" stroke-width="8" stroke-linecap="round"/></svg></button></div>
       <div class="touch">
-        <div class="extras"><button class="pad round horn" data-c="horn" aria-label="Horn">${hornIcon}${kbd('H')}</button><button class="pad round flash" data-c="flash" aria-label="Flash lights">${flashIcon}${kbd('F')}</button></div>
+        <div class="extras"><button class="pad round horn" data-c="horn" aria-label="Horn">${hornIcon}${kbd('H')}</button><button class="pad round lights" data-c="lights" aria-label="Toggle headlights">${flashIcon}${kbd('L')}</button><button class="pad round flash" data-c="flash" aria-label="Flash lights">${flashIcon}${kbd('F')}</button></div>
         <div class="steer"><button class="pad round" data-c="left" aria-label="Steer left">${chevrons(true)}</button><button class="pad round" data-c="right" aria-label="Steer right">${chevrons(false)}</button></div>
         <div class="pedals"><button class="pad round hbrake" data-c="handbrake" aria-label="Handbrake">${handbrakeIcon}</button><button class="pad pedal brake" data-c="brake" aria-label="Brake">${stripes(2)}</button><button class="pad pedal gas" data-c="throttle" aria-label="Accelerator">${stripes(4)}</button></div>
       </div>
@@ -319,6 +345,7 @@ export class UI {
       <section class="pause"><div class="panel"><h2>Paused</h2>
         <button class="big resume">Resume ${kbd('P')}</button>
         <div class="row"><button class="alt restart">Restart ${kbd('R')}</button><button class="alt tomenu">Menu ${kbd('M')}</button></div>
+        <button class="chip sound-toggle" aria-pressed="true">Sound on</button>
       </div></section>
       <section class="rotate"><div class="panel"><div class="phone">&#128241;</div><h2>Turn your iPad sideways</h2><p>Endless Racer is played in landscape.</p></div></section>`
   }
@@ -332,6 +359,9 @@ export class UI {
     each('env', (v) => this.choose({ env: v as EnvKind }, true))
     each('vehicle', (v) => this.choose({ vehicle: v as VehicleKind }, true))
     each('laps', (v) => this.choose({ laps: Number(v) }))
+    each('weather', (v) => this.choose({ weather: v as WeatherKind }))
+    each('night', (v) => this.choose({ night: v === 'true' }))
+    this.root.querySelectorAll('.sound-toggle').forEach(b => b.addEventListener('click', () => this.choose({ muted: !this.c.muted })))
     each('goto', (v) => this.go(v as Step))
     each('opt', (v) => (v === 'tilt' ? this.setTilt(!this.c.tilt) : this.choose({ [v]: !this.c[v as Toggle] })))
     $(this.root, '.s-options').addEventListener('click', (e) => {
@@ -410,6 +440,7 @@ export class UI {
   /** Record a choice. Nothing restarts: the background drive keeps going until Start. */
   private choose(c: Partial<Choices>, advance = false) {
     Object.assign(this.c, c)
+    if (c.muted !== undefined) this.game.setMuted(c.muted)
     store(STORE, this.c)
     this.syncChoices()
     if (advance && this.state === 'menu') {
@@ -491,19 +522,28 @@ export class UI {
     on('button[data-vehicle]', (b) => b.dataset.vehicle === c.vehicle)
     on('button[data-mode]', (b) => b.dataset.mode === c.mode)
     on('button[data-laps]', (b) => Number(b.dataset.laps) === c.laps)
+    on('button[data-weather]', (b) => b.dataset.weather === c.weather)
+    on('button[data-night]', (b) => (b.dataset.night === 'true') === c.night)
+    this.root.querySelectorAll<HTMLElement>('.sound-toggle').forEach(b => {
+      b.innerHTML = `${c.muted ? soundOffIcon : hornIcon.replaceAll('#fff', 'currentColor').replace('<svg ', '<svg aria-hidden="true" ')}<span>${c.muted ? 'Sound off' : 'Sound on'}</span>`
+      b.setAttribute('aria-pressed', String(!c.muted))
+      b.setAttribute('aria-label', c.muted ? 'Enable sounds' : 'Mute sounds')
+    })
     document.body.classList.toggle('tilt', c.tilt)
     const mine = savedTrack(c.crazy)
     if ((c.track === 'mine' && !mine) || (c.track !== 'mine' && c.track !== 'random' && !PRESETS[Number(c.track)])) c.track = '0'
     if (this.preview?.seed !== this.seed) this.preview = { seed: this.seed, cells: randomCells(this.seed, false) }
-    this.menu.dataset.mode = c.mode
+    if (this.menu.dataset.mode !== c.mode) this.menu.dataset.mode = c.mode
     const tile = (id: string, name: string, cells: Cell[], extra = '') =>
       `<button class="trk" data-track="${id}" aria-pressed="${id === c.track}">${miniMap(cells)}<b>${name}</b>${extra}</button>`
-    $(this.root, '.rnd-slot').innerHTML = tile('random', 'Random', this.preview.cells, '<span class="dice">&#127922;</span><small>Tap again for another</small>')
+    const random = tile('random', 'Random', this.preview.cells, '<span class="dice">&#127922;</span><small>Tap again for another</small>')
+    if (random !== this.randomMarkup) $(this.root, '.rnd-slot').innerHTML = this.randomMarkup = random
     // 4 x 2: the presets, my track (or where it will go) and the designer.
-    $(this.root, '.tracks').innerHTML =
+    const tracks =
       PRESETS.map((p, i) => tile(String(i), p.name, p.cells)).join('') +
       (mine ? tile('mine', 'My track', mine) : `<button class="trk ghost"><span class="pen">&#10133;</span><b>My track</b></button>`) +
       `<button class="trk design"><span class="pen">&#9999;&#65039;</span><b>Design your own</b></button>`
+    if (tracks !== this.trackMarkup) $(this.root, '.tracks').innerHTML = this.trackMarkup = tracks
     // What was picked, under each step in the step bar.
     const icons = (['crazy', 'traffic', 'damage'] as const)
       .filter((k) => c[k])
@@ -521,20 +561,21 @@ export class UI {
   private setState(s: State) {
     this.state = s
     document.body.dataset.state = s
+    this.game.sound?.setActive(s === 'race' && !this.game.options?.auto)
     this.input.clear()
     this.syncShowroom()
   }
 
   /** The background drive behind the menu: started on load and when returning to the menu, never by choices. */
   private attract() {
-    const { env, vehicle, crazy } = this.c
-    this.game.start({ env, vehicle, crazy, auto: true })
+    const { env, vehicle, crazy, weather, night } = this.c
+    this.game.start({ env, vehicle, crazy, weather, night, auto: true })
   }
 
   /** The chosen world, vehicle, mode and on/off options. */
   private settings(): GameOptions {
-    const { env, vehicle, mode, crazy, traffic, damage } = this.c
-    return { env, vehicle, mode, crazy, traffic, damage }
+    const { env, vehicle, mode, crazy, traffic, damage, weather, night } = this.c
+    return { env, vehicle, mode, crazy, traffic, damage, weather, night }
   }
 
   /** Start from the menu with the chosen mode. */
@@ -547,6 +588,7 @@ export class UI {
   /** Begin a real race (also the ?env= dev shortcut). */
   startRace(opts: GameOptions) {
     this.game.start(opts)
+    if (opts.mode === 'race') this.radar.reset(this.game.road!)
     this.shown = ''
     this.boosting = false
     this.damage = 0
@@ -712,7 +754,11 @@ export class UI {
   }
 
   /** Wired to game.onHud; only touches the DOM when the displayed text changes. */
-  hud = ({ speed, distance, boosting, lap, lapTime, bestLap, wrongWay, race, checkpoint: cp, damage, resuming }: Hud) => {
+  hud = ({ speed, distance, boosting, boostSeconds, ghostSeconds, lights, lap, lapTime, bestLap, wrongWay, race, checkpoint: cp, damage, resuming }: Hud) => {
+    if (this.state !== 'race') return
+    if (race) this.radar.update(race)
+    const boost = boostSeconds.toFixed(1)
+    const ghost = ghostSeconds.toFixed(1)
     const m = String(Math.round(speed * MPH))
     const d = miles(distance)
     const lt = lapTime === undefined ? '' : lapText(lapTime)
@@ -721,11 +767,15 @@ export class UI {
     const next = cp ? Math.max(0, Math.round(cp.next / 10) * 10) : 0
     const ck = cp ? `${clock}/${cp.passed}/${next}/${cp.countdown}/${cp.over}/${cp.level}` : ''
     const dm = damage === undefined ? '' : Math.round(damage * 100)
-    const key = `${m}|${d}|${lap ?? ''}|${lt}|${bestLap ?? ''}|${boosting}|${!!wrongWay}|${rk}|${ck}|${dm}|${resuming}`
+    const key = `${m}|${d}|${lap ?? ''}|${lt}|${bestLap ?? ''}|${boost}|${ghost}|${lights}|${!!wrongWay}|${rk}|${ck}|${dm}|${resuming}`
     if (key === this.shown) return
     this.shown = key
     this.mph.textContent = m
     this.mi.textContent = d
+    $(this.root, '.boost-timer b').textContent = boost
+    $(this.root, '.ghost-timer b').textContent = ghost
+    this.hudEl.classList.toggle('ghosting', ghostSeconds > 0)
+    $(this.root, '.lights').setAttribute('aria-pressed', String(lights))
     const circuit = lap !== undefined && !race
     this.hudEl.classList.toggle('circuit', circuit)
     if (circuit) {

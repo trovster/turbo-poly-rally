@@ -7,7 +7,7 @@ const LANE = 3.5 // UK: same direction on the left (-d), oncoming on the right (
 const PER_LANE = 6
 const AHEAD_MIN = 350 // spawn in the fog...
 const AHEAD_MAX = 560 // ...but within the generated road
-const BEHIND = 120 // gone once this far behind the player
+const RECYCLE_BEHIND = 530 // keep nearby vehicles visible when changing direction
 
 const POOL: [VehicleKind | TrafficKind, string][] = [
   ['hatch', '#ff5a5f'], ['hatch', '#2fd0c8'], ['hatch', '#ffd23f'], ['hatch', '#7a4bff'], ['hatch', '#f4f1ff'], ['hatch', '#3ad15a'],
@@ -35,8 +35,7 @@ interface Vehicle {
 }
 
 export interface TrafficOptions {
-  /** race circuits: both lanes run the same way as the racers */
-  oneWay?: boolean
+  night?: boolean
   /** every car that can hit traffic (the player first); defaults to just the player */
   cars?: Car[]
 }
@@ -65,8 +64,7 @@ export class Traffic {
     this.road = road
     this.player = player
     this.cars = opts.cars ?? [player]
-    // UK: same direction on the left (-d), oncoming on the right (+d); one-way circuits use both lanes forwards.
-    this.lanes = opts.oneWay ? [{ dir: 1, d: -LANE }, { dir: 1, d: LANE }] : [{ dir: 1, d: -LANE }, { dir: -1, d: LANE }]
+    this.lanes = [{ dir: 1, d: -LANE }, { dir: -1, d: LANE }]
     const shadow = MeshBuilder.CreateDisc('trafficShadow', { radius: 1, tessellation: 16 }, scene)
     shadow.rotation.x = Math.PI / 2
     shadow.bakeCurrentTransformIntoVertices()
@@ -79,6 +77,7 @@ export class Traffic {
     shadow.isPickable = false
     shadow.isVisible = false
     for (const [kind, paint] of POOL) this.pool.push(this.build(scene, kind, paint, shadow))
+    for (const v of this.pool) v.model.setHeadlights(!!opts.night)
     this.fill(60)
   }
 
@@ -125,12 +124,14 @@ export class Traffic {
         const v = idle[Math.floor(Math.random() * idle.length)]
         let s = p.s + w * (near + Math.random() * (AHEAD_MAX - near))
         if (!this.road.closed) s = Math.max(first, Math.min(last, s))
+        // Keep circuit traffic near the player's current lap, including vehicles across the finish line.
+        if (this.road.closed) s = p.s + this.gap(p.s, s)
         if ((s - p.s) * w < near) continue
         // Not on a loop, nor where one would make it vanish in view: oncoming must not cross one on the way
         // to the player, and ones going our way shouldn't reach one before the player passes them.
         const toward = lane.dir !== w
         if (toward ? this.onLoop(Math.min(p.s, s) - v.len, Math.max(p.s, s) + v.len) : this.onLoop(s - 150, s + 150)) continue
-        if (this.pool.some((o) => o.active && o.d === lane.d && Math.abs(o.s - s) < o.len + v.len + 25)) continue
+        if (this.pool.some((o) => o.active && o.d === lane.d && Math.abs(this.gap(o.s, s)) < o.len + v.len + 25)) continue
         const [lo, hi] = CRUISE[v.kind] ?? [16, 24]
         Object.assign(v, { active: true, s, dir: lane.dir, d: lane.d, cruise: lo + Math.random() * (hi - lo), shove: 0, cooldown: 0 })
         v.v = v.cruise
@@ -149,15 +150,14 @@ export class Traffic {
     const along = p.v * Math.cos(p.psi)
     if (Math.abs(along) > 3) {
       const w = along > 0 ? 1 : -1
-      if (w !== this.way) {
-        this.way = w
-        this.reset()
-      }
+      this.way = w
     }
     for (const v of this.pool) {
       if (!v.active) continue
-      const rel = (v.s - p.s) * this.way
-      if (rel < -BEHIND || rel > AHEAD_MAX + 60 || v.s < road.minS + 10 || this.onLoop(v.s - v.len, v.s + v.len)) {
+      const delta = this.gap(p.s, v.s)
+      if (road.closed) v.s = p.s + delta
+      // Preserve nearby vehicles when reversing; recycle only beyond the visible fog in either direction.
+      if (Math.abs(delta) > AHEAD_MAX + 60 || delta * this.way < -RECYCLE_BEHIND || (!road.closed && v.s < road.minS + 10) || this.onLoop(v.s - v.len, v.s + v.len)) {
         v.active = false
         v.model.root.setEnabled(false)
         continue
@@ -169,13 +169,18 @@ export class Traffic {
     this.fill(AHEAD_MIN, 1)
   }
 
+  private gap(a: number, b: number) {
+    const length = this.road.length
+    return this.road.closed ? ((b - a + length * 1.5) % length + length) % length - length / 2 : b - a
+  }
+
   /** Cruise, but brake for whatever is ahead in the lane (another vehicle, or a car). */
   private drive(v: Vehicle, dt: number) {
     let gap = Infinity
     let leadV = 0
     for (const o of this.pool) {
       if (o === v || !o.active || o.d !== v.d) continue
-      const g = (o.s - v.s) * v.dir - o.len - v.len
+      const g = this.gap(v.s, o.s) * v.dir - o.len - v.len
       if (g > -v.len && g < gap) {
         gap = g
         leadV = o.v
@@ -183,7 +188,7 @@ export class Traffic {
     }
     for (const c of this.cars) {
       if (Math.abs(c.d - v.d) >= v.wid + c.extentD + 0.3) continue
-      const g = (c.s - v.s) * v.dir - v.len - c.extentS
+      const g = this.gap(v.s, c.s) * v.dir - v.len - c.extentS
       if (g > -v.len && g < gap) {
         gap = g
         leadV = Math.max(0, c.v * Math.cos(c.psi) * v.dir)
@@ -200,7 +205,9 @@ export class Traffic {
 
   /** Contact with a car: push the car out of the box (sideways, or back to the bumper), cut its speed, shove the vehicle. */
   private bump(v: Vehicle, p: Car, dt: number) {
-    const ds = p.s - v.s
+    if (p.ghost > 0) return
+    if (Math.abs(p.position.y - v.model.root.position.y) > 2.5) return
+    const ds = this.gap(v.s, p.s)
     const dd = p.d - (v.d + v.shove)
     const ps = v.len + p.extentS - Math.abs(ds)
     const pd = v.wid + p.extentD - Math.abs(dd)
@@ -211,7 +218,7 @@ export class Traffic {
     const knock = endOn ? Math.abs(p.v - vs) : 3 + Math.abs(p.v * Math.sin(p.psi))
     if (endOn) {
       // Nose to tail (or head on): stay at the bumper (stopped, never shoved backwards) and slide off sideways.
-      p.s = v.s + Math.sign(ds) * (v.len + p.extentS)
+      p.s = p.s - ds + Math.sign(ds) * (v.len + p.extentS)
       p.v = ds < 0 ? Math.min(p.v, Math.max(vs, 0)) : Math.max(p.v, vs)
       p.d += side * Math.min(pd, 5 * dt)
     } else p.d += side * pd
@@ -227,7 +234,7 @@ export class Traffic {
   private place(v: Vehicle, dt: number) {
     const f = this.road.frameAt(v.s)
     const root = v.model.root
-    root.position.copyFrom(f.pos).addInPlace(f.right.scale(v.d + v.shove))
+    root.position.copyFrom(f.pos).addInPlace(f.right.scale(v.d + v.shove)).addInPlace(f.up.scale(f.rampHeight))
     if (v.dir < 0) {
       f.tangent.scaleInPlace(-1)
       f.right.scaleInPlace(-1)
