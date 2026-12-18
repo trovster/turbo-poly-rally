@@ -13,10 +13,12 @@ const WALL = 1.1 // as Car: the roadside wall is this far beyond roadsideLimit
 const levelOf = (passed: number) => 1 + Math.floor(passed / PER_LEVEL)
 
 /**
- * Seconds a gate is worth: the time to drive SPACING at a fraction of the car's top speed. Generous on level 1
- * (55%), 6% tighter each level up to 85%, so faster cars get less time and every run ends eventually.
+ * Seconds a gate is worth: the time to drive SPACING at 55% of top speed, 3s less each level, never below the time
+ * at 92% of top speed. That floor is only reachable with a near-perfect run (flat out, clean lines, boost pads), so
+ * everyone else runs out eventually.
  */
-const bonus = (car: Car, passed: number) => Math.round(SPACING / (car.topSpeed * Math.min(0.85, 0.55 + (levelOf(passed) - 1) * 0.06)))
+const bonus = (car: Car, passed: number) =>
+  Math.max(Math.round(SPACING / (car.topSpeed * 0.92)), Math.round(SPACING / (car.topSpeed * 0.55)) - 3 * (levelOf(passed) - 1))
 
 /** Checkpoint mode: race the clock down an endless road; each gate you drive through adds time. */
 export class Checkpoints {
@@ -96,9 +98,10 @@ export class Checkpoints {
       if (this.over) this.onTimeUp?.()
       const next = this.gates[0]
       if (this.car.s >= next.s && !this.over) {
-        const add = bonus(this.car, this.passed)
         const level = levelOf(this.passed)
         this.passed++
+        // Measured after counting the gate, so the one that starts a new level already pays that level's bonus.
+        const add = bonus(this.car, this.passed)
         this.time += add
         if (levelOf(this.passed) > level) this.onLevel?.(levelOf(this.passed))
         // The passed gate leapfrogs to become the one after next.
