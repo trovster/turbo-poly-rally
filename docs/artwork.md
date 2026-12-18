@@ -1,21 +1,41 @@
-# Artwork
+# Turbo Poly Rally artwork
 
-Created with the built-in imagegen tool. Generated originals remain in the tool's output directory; production versions are resized and compressed into `public/assets/img/`. The favicon is a small native SVG of a pink car and yellow lightning bolt on the game's purple background, with matching PNG exports.
+Turbo Poly Rally (TPR) uses the tagline **Low-poly, full throttle.**
 
-## Social card prompt
+The social card was refined with the built-in imagegen tool, retaining the existing low-poly racing illustration. Its generated original remains in the tool's output directory; the production copy is resized and compressed into `public/assets/img/og-image.jpg` (1200 × 630). The tagline stands alone beneath the title. The favicon mark sits over the bottom-right grass with its outer purple tile removed.
 
-Create the final Open Graph social sharing artwork for a browser racing game named ENDLESS RACER. Wide landscape canvas 1200 x 630 (approximately 1.91:1). Playful polished low-poly 3D arcade game key art, warm peach and lavender sunset with bright pink angular sports car in the foreground taking a sweeping UK countryside road, blue pickup and orange motorbike trailing behind, green hedges and fields, red-brick coastal town and Grimsby Dock Tower on the distant horizon. A small chequered checkpoint arch on the road. Crisp facets and strong silhouettes, charming toy-like proportions. Use the game's palette cream #fbf3e4, deep purple #3b2a6b, purple #8e5bd6, orange #ff9a1f, pink #ff4f8b. Large beautifully typeset bold rounded italic cream title ENDLESS RACER across the upper left with deep purple dimensional shadow. Smaller legible tagline DRIVE. RACE. GO AGAIN. beneath. Keep all title text and key car within the central 85 percent safe area. No browser chrome, no HUD, no watermark, no other text. This is a finished branded illustration, not a mockup.
+## Social card edit prompt
 
-Output: `public/assets/img/og-image.jpg` (1200 × 630).
+Use case: compositing.
+Asset type: finished Open Graph social sharing image, landscape 1200 x 630.
+Image 1 is the edit target: the current Turbo Poly Rally social card.
+Image 2 is the supporting insert: the exact existing favicon mark with its outer purple tile already removed.
 
-## City prompt
+Make only these three changes to Image 1:
+1. Replace the ribbon tagline with the exact sentence "Low-poly, full throttle." Use that exact comma, lowercase "full", and final period. Keep the existing cream italic lettering and purple ribbon style.
+2. Remove the separate orange-bordered purple "TPR" badge at the right end of that ribbon. Restore the underlying scene and finish the ribbon neatly after the tagline. There must be no acronym badge beside the tagline.
+3. Place an exact copy of the mark from Image 2 in the bottom-right corner, over the foreground hedge/grass. The mark should be about 130 pixels wide in the final 1200-pixel-wide image, inset about 25 pixels from the right and bottom. Preserve its cream TPR letter shapes, pink slanted plate and yellow speed underline exactly. It must have no purple square, no purple background tile, no additional border and no added shadow. The grass must remain visible around the mark and in its transparent areas. Keep the icon fully visible inside the image.
 
-Create a polished low-poly 3D landscape illustration for the City world selection card of the game ENDLESS RACER. 4:3 landscape composition, full bleed. Charming miniature Grimsby and Cleethorpes in Lincolnshire, UK: a curving two-lane coastal road, red-brick terraces and colourful seaside arcades, a sandy beach and turquoise sea, Grimsby Dock Tower and harbour cranes in the background. One tiny bright pink angular sports car on the left lane. Late golden hour, peach horizon and periwinkle/lavender faceted sky, warm yellow sun, clear crisp geometry, chunky toy-like low-poly style. Palette cream #fbf3e4, deep purple #3b2a6b, pink #ff4f8b, orange #ff9a1f, green hedges. Beautiful inviting game-world key art, strong central scenic composition. Absolutely no words, letters, captions, logos, frame, HUD or watermark.
+Keep everything else unchanged: the large "TURBO POLY RALLY" title at upper left, title styling and placement, pink sports car, blue pickup, orange motorbike, chequered arch, winding road, sheep, flowers, town, Dock Tower, hedges and warm sunset palette. Preserve the composition and low-poly illustration style. Do not add other text or watermarks.
 
-Output: `public/assets/img/city.webp` (960 × 720).
+## App icons
 
-## Countryside prompt
+The code-native source is `public/assets/ui/favicon.svg`: cream TPR lettering on a pink speed stripe, a purple background and a yellow rally underline. Paths define the letters so the mark does not depend on installed fonts. The social card uses this same mark without the outer purple background tile.
 
-Create a polished low-poly 3D landscape illustration for the Countryside world selection card of the game ENDLESS RACER. 4:3 landscape composition, full bleed. Charming miniature Lincolnshire countryside near Laceby, UK: a sweeping narrow two-lane asphalt road through vivid rolling green fields, hedgerows, wildflowers, round hay bales and a few sheep, a small red-brick English village with church tower in the distance. One tiny blue pickup truck on the left lane, bright pink sports car farther along the bend. Late golden hour, warm peach horizon and periwinkle/lavender faceted sky, warm yellow sun, crisp low-poly geometry, chunky toy-like proportions. Palette cream #fbf3e4, deep purple #3b2a6b, pink #ff4f8b, orange #ff9a1f, fresh green. Beautiful inviting game-world key art, strong central scenic composition. Absolutely no words, letters, captions, logos, frame, HUD or watermark.
+PNG exports:
 
-Output: `public/assets/img/countryside.webp` (960 × 720).
+- `public/assets/ui/favicon-32.png`: browser favicon.
+- `public/assets/ui/icon-192.png`: app icon.
+- `public/assets/ui/icon-512.png`: large app icon.
+- `public/assets/ui/apple-touch-icon.png`: 180 × 180 touch icon.
+
+`public/site.webmanifest` provides the full name, TPR short name, tagline and app-icon references.
+
+## World illustrations
+
+The text-free world illustrations are retained:
+
+- `public/assets/img/city.webp`: Coastal scenery (960 × 720).
+- `public/assets/img/countryside.webp`: Fields and village scenery (960 × 720).
+
+Both were created with the built-in imagegen tool in the game's low-poly sunset palette. Their artwork contains no previous game name.

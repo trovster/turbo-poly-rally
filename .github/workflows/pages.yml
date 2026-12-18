@@ -1,4 +1,4 @@
-name: Deploy Endless Racer
+name: Deploy Game
 on:
   push:
     branches: [main]

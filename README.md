@@ -1,6 +1,10 @@
-# Endless Racer
+![Turbo Poly Rally — Low-poly, full throttle.](public/assets/img/og-image.jpg)
 
-A Babylon.js arcade racer through low-poly Lincolnshire. Run `npm ci` and `npm run dev` with Node 24 (`.nvmrc`). `npm test` checks gameplay regressions; `npm run build` runs TypeScript and produces `dist/`.
+# Turbo Poly Rally (TPR)
+
+**Low-poly, full throttle.**
+
+Turbo Poly Rally (TPR) is a Babylon.js arcade racer through colourful low-poly worlds. Run `npm ci` and `npm run dev` with Node 24 (`.nvmrc`). `npm test` checks gameplay regressions; `npm run build` runs TypeScript and produces `dist/`.
 
 Arrow keys / WASD drive, Space is the handbrake, H sounds the horn, L toggles headlights, F holds brighter beams, and P pauses. Sound is on by default. Switch all sounds on or off in Options or at the bottom of the pause menu; the preference is saved between visits.
 
@@ -8,15 +12,15 @@ The Options screen includes traffic, damage, Crazy mode, clear/rain/fog/snow wea
 
 ## GitHub Pages
 
-The workflow in `.github/workflows/pages.yml` follows the build/upload/deploy arrangement in `../laceby`. Set the repository's Pages source to **GitHub Actions**. A push to `main`, or a manual workflow run, builds and deploys `dist/`. No server or secret API key is needed. The workflow obtains the site's base path and public URL from GitHub, so both repository sites and custom domains work. For a local production preview use `npm run build` and `npm run preview`.
+The workflow in `.github/workflows/pages.yml` builds the game and deploys it to GitHub Pages. Set the repository's Pages source to **GitHub Actions**. A push to `main`, or a manual workflow run, builds and deploys `dist/`. No server or secret API key is needed. The workflow obtains the site's base path and public URL from GitHub, so both repository sites and custom domains work. For a local production preview use `npm run build` and `npm run preview`.
 
 To build for a particular URL manually:
 
 ```sh
-VITE_SITE_URL=https://example.com/racer/ npm run build -- --base=/racer/
+VITE_SITE_URL=https://example.com/tpr/ npm run build -- --base=/tpr/
 ```
 
-`VITE_SITE_URL` supplies the absolute social-sharing URLs. The default is `https://trovster.github.io/endless-racer/`; relative application asset paths also work at other static host paths.
+`VITE_SITE_URL` supplies the absolute social-sharing URLs and defaults to `https://trovster.github.io/tpr/`. GitHub Actions supplies the actual Pages URL automatically. Set `VITE_SITE_URL` and `--base` for a different repository path or domain. Saved preferences, records and custom tracks use the `tpr` storage namespace.
 
 ## Assets
 

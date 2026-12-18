@@ -22,7 +22,7 @@ export interface StatsData {
   sideRoads: number
 }
 
-const KEY = 'endless-racer-stats'
+const KEY = 'tpr-stats'
 const ZERO: StatsData = { distance: 0, time: 0, topSpeed: 0, races: 0, wins: 0, podiums: 0, bestCheckpoints: 0, crashes: 0, wrecks: 0, honks: 0, powerUps: 0, sideRoads: 0 }
 
 export class Stats {

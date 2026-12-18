@@ -1,5 +1,6 @@
 {
-  "name": "endless-racer",
+  "name": "turbo-poly-rally",
+  "description": "Low-poly, full throttle.",
   "private": true,
   "version": "0.0.0",
   "type": "module",

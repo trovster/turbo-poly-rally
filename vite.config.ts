@@ -3,7 +3,7 @@ import { defineConfig, loadEnv } from 'vite'
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'VITE_')
-  const site = (env.VITE_SITE_URL || 'https://trovster.github.io/endless-racer/').replace(/\/?$/, '/')
+  const site = (env.VITE_SITE_URL || 'https://trovster.github.io/tpr/').replace(/\/?$/, '/')
   return {
     // Works at a domain root or a GitHub Pages repository subpath.
     base: './',

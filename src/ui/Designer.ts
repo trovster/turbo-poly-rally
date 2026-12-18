@@ -5,7 +5,7 @@ import { PRESETS, presetCells } from '../world/Tracks'
 const COLS = 10
 const ROWS = 6
 const PAD = 14
-const STORE = 'endless-racer-track'
+const STORE = 'tpr-track'
 
 const same = (a: Cell, b: Cell) => a.x === b.x && a.y === b.y
 const key = (c: Cell) => c.x + ',' + c.y

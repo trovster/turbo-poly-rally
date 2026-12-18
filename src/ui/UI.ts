@@ -65,8 +65,8 @@ const WORLDS: Record<EnvKind, { name: string; img: string }> = {
   countryside: { name: 'Countryside', img: ASSETS + 'countryside.webp' },
 }
 
-const STORE = 'endless-racer'
-const BEST = 'endless-racer-best'
+const STORE = 'tpr'
+const BEST = 'tpr-best'
 const MPH = 2.237
 const MILE = 1609.34
 
@@ -297,7 +297,7 @@ export class UI {
         <nav class="steps">${steps}</nav>
         <button class="st-btn" aria-label="My stats" title="My stats">&#127942;</button>
         <div class="m-body">
-          <div class="step s-mode"><h1>Endless Racer</h1><div class="modes">${modes}</div></div>
+          <div class="step s-mode"><h1 aria-label="Turbo Poly Rally (TPR)">Turbo Poly Rally</h1><div class="modes">${modes}</div></div>
           <div class="step s-world">${worlds}</div>
           <div class="step s-vehicle">${vehicles}</div>
           <div class="step s-options">
@@ -347,7 +347,7 @@ export class UI {
         <div class="row"><button class="alt restart">Restart ${kbd('R')}</button><button class="alt tomenu">Menu ${kbd('M')}</button></div>
         <button class="chip sound-toggle" aria-pressed="true">Sound on</button>
       </div></section>
-      <section class="rotate"><div class="panel"><div class="phone">&#128241;</div><h2>Turn your iPad sideways</h2><p>Endless Racer is played in landscape.</p></div></section>`
+      <section class="rotate"><div class="panel"><div class="phone">&#128241;</div><h2>Turn your iPad sideways</h2><p>Turbo Poly Rally is played in landscape.</p></div></section>`
   }
 
   private wire() {
