@@ -5,6 +5,7 @@ import { Countryside } from '../world/Countryside'
 import { HALF_WIDTH, Road, type Sample } from '../world/Road'
 import { Car, type Controls } from './Car'
 import { Checkpoints } from './Checkpoints'
+import { Stats } from './Stats'
 import { ChaseCamera } from './ChaseCamera'
 import type { Input } from './Input'
 import { Race, type RaceHud, type RaceResult } from './Race'
@@ -16,10 +17,10 @@ import type { VehicleKind } from './Vehicles'
 
 export type EnvKind = 'city' | 'countryside'
 /**
- * free = endless drive, any direction; race = laps against AI on a circuit;
- * traffic = endless road with other vehicles; checkpoint = beat the clock to each gate, each one adds time
+ * free = endless drive, any direction; race = laps against computer racers on a circuit;
+ * checkpoint = beat the clock to each gate, each one adds time (harder each level)
  */
-export type Mode = 'free' | 'race' | 'traffic' | 'checkpoint'
+export type Mode = 'free' | 'race' | 'checkpoint'
 
 export interface CheckpointHud {
   /** seconds left on the clock */
@@ -32,6 +33,17 @@ export interface CheckpointHud {
   countdown: number | null
   /** the clock ran out */
   over: boolean
+  /** 1, 2, 3...: every few gates the time each gate gives gets shorter */
+  level: number
+}
+
+/** Damage option: the car took too much and the run is over. */
+export interface WreckResult {
+  mode: Mode
+  /** metres driven */
+  distance: number
+  /** seconds since the start */
+  time: number
 }
 
 export interface CheckpointResult {
@@ -57,6 +69,10 @@ export interface GameOptions {
   laps?: number
   /** race: number of AI opponents (default 3) */
   opponents?: number
+  /** everyday cars, vans and buses on the road (any mode; one-way on race circuits) */
+  traffic?: boolean
+  /** knocks add damage; too much and the run ends (onWrecked) */
+  damage?: boolean
 }
 
 export interface Hud {
@@ -73,6 +89,10 @@ export interface Hud {
   race?: RaceHud
   /** checkpoint mode only */
   checkpoint?: CheckpointHud
+  /** damage option only: 0 (fine) .. 1 (wrecked) */
+  damage?: number
+  /** after unpausing: 3, 2, 1 while held, 0 briefly for "GO!", otherwise null */
+  resuming: number | null
 }
 
 /** Owns the Babylon engine, one scene per race, and the update loop. */
@@ -100,6 +120,12 @@ export class Game {
   onCheckpoint?: (bonus: number) => void
   /** checkpoint mode: fires once when the clock runs out */
   onCheckpointEnd?: (result: CheckpointResult) => void
+  /** checkpoint mode: a new level started (2, 3, ...) */
+  onLevel?: (level: number) => void
+  /** damage option: fires once when the car is wrecked (any mode) */
+  onWrecked?: (result: WreckResult) => void
+  /** lifetime stats (UI shows and resets them) */
+  stats = new Stats()
   /** called every frame after the game scene renders (e.g. a menu overlay scene drawn on top) */
   afterRender?: () => void
 
@@ -135,7 +161,7 @@ export class Game {
     if (mode === 'race') {
       this.race = new Race(scene, this.road, this.car, { laps: options.laps ?? 3, opponents: options.opponents ?? 3, limit: env.roadsideLimit, skids: this.skids })
     }
-    if (mode === 'traffic') {
+    if (options.traffic) {
       this.traffic = new Traffic(scene, this.road, this.car)
     }
     this.checkpointEnded = false
@@ -166,6 +192,11 @@ export class Game {
     this.race = this.traffic = this.checkpoints = undefined
     this.scene?.dispose()
     this.scene = this.road = this.car = this.env = this.chase = undefined
+  }
+
+  /** The sound engine, created on first use: call from a tap or key press (UI sounds in the menu). */
+  ensureSound() {
+    return (this.sound ??= new Sound())
   }
 
   setPaused(paused: boolean) {
@@ -295,7 +326,7 @@ export class Game {
         this.checkpointEnded = true
         this.onCheckpointEnd?.(this.checkpoints.result)
       }
-      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo, race, checkpoint })
+      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo, race, checkpoint, resuming: null })
     }
     scene.render()
     this.afterRender?.()

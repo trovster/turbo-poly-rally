@@ -17,7 +17,6 @@ const STEP_NAMES: Record<Step, string> = { mode: 'Mode', world: 'World', vehicle
 const MODES: Record<Mode, { name: string; blurb: string; icon: string; color: string }> = {
   free: { name: 'Free drive', blurb: 'Go any way you like', icon: '&#128739;&#65039;', color: '#6fc35a' },
   race: { name: 'Race', blurb: 'Laps vs computer racers', icon: '&#127937;', color: '#a27ae6' },
-  traffic: { name: 'Traffic', blurb: 'Cars, vans &amp; buses', icon: '&#128678;', color: '#ffb04a' },
   checkpoint: { name: 'Checkpoint', blurb: 'Beat the clock', icon: '&#9201;&#65039;', color: '#5ab0f0' },
 }
 const LAPS = [2, 3, 5]

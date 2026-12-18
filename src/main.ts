@@ -29,7 +29,9 @@ else if (race) {
     seed: params.has('seed') ? Number(params.get('seed')) : undefined,
     auto: params.has('auto'),
     crazy,
-    mode: (params.get('mode') as Mode) ?? undefined,
+    mode: params.get('mode') === 'traffic' ? 'free' : ((params.get('mode') as Mode) ?? undefined),
+    traffic: params.has('traffic') || params.get('mode') === 'traffic',
+    damage: params.has('damage'),
     laps: Number(params.get('laps')) || undefined,
     opponents: Number(params.get('opponents')) || undefined,
     circuit:

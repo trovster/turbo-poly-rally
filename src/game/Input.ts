@@ -1,4 +1,4 @@
-export type Control = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake'
+export type Control = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'horn' | 'flash'
 
 const KEYS: Record<string, Control> = {
   ArrowLeft: 'left',
@@ -10,6 +10,8 @@ const KEYS: Record<string, Control> = {
   ArrowDown: 'brake',
   KeyS: 'brake',
   Space: 'handbrake',
+  KeyH: 'horn',
+  KeyF: 'flash',
 }
 
 /** Keyboard + multi-touch controls. Each control is held while any key or pointer is holding it. */
@@ -86,6 +88,14 @@ export class Input {
 
   get handbrake() {
     return this.isHeld('handbrake') ? 1 : 0
+  }
+
+  get horn() {
+    return this.isHeld('horn')
+  }
+
+  get flash() {
+    return this.isHeld('flash')
   }
 
   /** Ramp digital steering so taps feel smooth rather than twitchy. */

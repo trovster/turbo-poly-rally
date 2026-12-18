@@ -24,6 +24,8 @@ export interface VehicleModel {
   wheels: { node: TransformNode; radius: number; front: boolean }[]
   /** Brake lights bright while braking, dim otherwise. */
   setBraking(on: boolean): void
+  /** Headlights flashed (bright, with a visible glare) while on, normal otherwise. Cheap to call every frame. */
+  setHeadlights(flash: boolean): void
 }
 
 const sides = [-1, 1]
@@ -685,7 +687,7 @@ export function buildVehicle(scene: Scene, kind: VehicleKind | TrafficKind, pain
   const body = new TransformNode('body', scene)
   body.parent = root
   const lights = vehicleLights(scene)
-  const model: VehicleModel = { root, body, wheels: [], setBraking: lights.setBraking }
+  const model: VehicleModel = { root, body, wheels: [], setBraking: lights.setBraking, setHeadlights: () => {} }
   const panels = parts(scene)
   const build = { sports, pickup, bike, f1, hatch, van, bus }[kind]
   build(scene, model, panels, lights, paint)

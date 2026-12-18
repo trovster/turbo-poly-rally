@@ -93,6 +93,7 @@ export class Checkpoints {
       next: Math.max(0, this.gates[0].s - this.car.s),
       countdown: this.clock < COUNTDOWN ? COUNTDOWN - Math.floor(this.clock) : this.clock < COUNTDOWN + 1 ? 0 : null,
       over: this.over,
+      level: 1,
     }
   }
 
