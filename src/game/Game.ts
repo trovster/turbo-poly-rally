@@ -211,7 +211,7 @@ export class Game {
       if (!wasBoosting && car.boost > 0) this.sound?.chime()
       const wrongWay = this.recover(dt, controls.throttle)
       if (!this.options?.auto) {
-        this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike')
+        this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike', car.skidding)
       }
       if (road.branch(car)) this.traffic?.reset()
       road.update(car.s, car.position)

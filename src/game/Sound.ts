@@ -8,6 +8,7 @@ export class Sound {
   private filter: BiquadFilterNode
   private wind: GainNode
   private rumble: GainNode
+  private squeal: GainNode
 
   /** Must be called from a user gesture (tap/click/key) so iOS lets audio start. */
   constructor() {
@@ -50,6 +51,13 @@ export class Sound {
     this.rumble = ctx.createGain()
     this.rumble.gain.value = 0
     noise.connect(rumbleFilter).connect(this.rumble).connect(this.master)
+    const squealFilter = ctx.createBiquadFilter()
+    squealFilter.type = 'bandpass'
+    squealFilter.frequency.value = 2300
+    squealFilter.Q.value = 9
+    this.squeal = ctx.createGain()
+    this.squeal.gain.value = 0
+    noise.connect(squealFilter).connect(this.squeal).connect(this.master)
     noise.start()
 
     // Browsers may still start suspended (e.g. dev URL shortcut): resume on the first interaction.
@@ -59,7 +67,7 @@ export class Sound {
   }
 
   /** speed01: 0..1 of top speed; bike = higher-pitched engine. */
-  update(speed01: number, throttle: number, offRoad: boolean, boosting: boolean, bike: boolean) {
+  update(speed01: number, throttle: number, offRoad: boolean, boosting: boolean, bike: boolean, skidding = false) {
     const t = this.ctx.currentTime
     // Fake gearbox: pitch climbs then drops back at each of five "gear changes".
     const gears = 5
@@ -72,6 +80,7 @@ export class Sound {
     this.engineGain.gain.setTargetAtTime(0.035 + throttle * 0.045, t, 0.1)
     this.wind.gain.setTargetAtTime(speed01 * speed01 * (boosting ? 0.16 : 0.08), t, 0.2)
     this.rumble.gain.setTargetAtTime(offRoad ? speed01 * 0.35 : 0, t, 0.1)
+    this.squeal.gain.setTargetAtTime(skidding && !offRoad ? 0.25 + speed01 * 0.35 : 0, t, 0.05)
   }
 
   /** Fade everything in (racing) or out (menu / paused). */
