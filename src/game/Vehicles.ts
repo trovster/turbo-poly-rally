@@ -110,7 +110,7 @@ function parts(scene: Scene) {
     return mesh
   }
 
-  return { block, beam, cylinder, disc, ribbon, panel, shell, merge }
+  return { block, beam, cylinder, disc, ribbon, panel, shell, merge, get empty() { return !pieces.length } }
 }
 
 type Parts = ReturnType<typeof parts>
@@ -138,10 +138,12 @@ function vehicleLights(scene: Scene) {
   }
 
   function merge(parent: TransformNode) {
-    const glow = new StandardMaterial('lamps', scene)
-    glow.disableLighting = true
-    glow.emissiveColor = Color3.White()
-    front.merge('lights', parent, glow)
+    if (!front.empty) {
+      const glow = new StandardMaterial('lamps', scene)
+      glow.disableLighting = true
+      glow.emissiveColor = Color3.White()
+      front.merge('lights', parent, glow)
+    }
     rear.merge('tailLights', parent, brakes)
     halo = flares.merge('brakeGlow', parent, brakes)
     halo.isVisible = false
@@ -171,6 +173,14 @@ function wheel(scene: Scene, parent: TransformNode, kind: VehicleKind, x: number
   for (const s of x === 0 ? sides : [Math.sign(x)]) {
     const face = s * width / 2
     const yaw = -s * Math.PI / 2
+    if (kind === 'f1') {
+      // Slicks with a sidewall ring, flat wheel cover and centre lock.
+      group.disc(amber, rim, face + s * 0.002, 0, 0, yaw)
+      group.disc(black, rim * 0.93, face + s * 0.004, 0, 0, yaw)
+      group.disc(chrome, 0.062, face + s * 0.007, 0, 0, yaw, 6)
+      group.panel(graphite, 0.057, 0.14, face + s * 0.006, 0.135, 0, 0, yaw)
+      continue
+    }
     group.disc(kind === 'sports' ? VEHICLES.sports.color : orange, rim, face + s * 0.002, 0, 0, yaw)
     group.disc('#10111c', rim * 0.92, face + s * 0.004, 0, 0, yaw)
     // Six raised, tapered spokes with a ridge to catch the light as they spin.
@@ -328,6 +338,131 @@ function sports(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, 
     lights.front.block('#ffecad', 0.495, 0.056, 0.106, s * 0.535, 0.551, 2.031, 0.49)
     lights.tail(0.36, 0.033, s * 0.575, 0.685, -2.118)
   }
+}
+
+function f1(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, paint = VEHICLES.f1.color) {
+  const white = '#fff8ec'
+  const radius = 0.36
+  for (const s of sides) {
+    for (const [z, width] of [[-1.81, 0.44], [1.64, 0.33]]) {
+      model.wheels.push(wheel(scene, model.root, 'f1', s * (0.99 - width / 2), z, radius, width))
+      // Two triangular-section suspension arms converge at the hub.
+      const arm = (x: number, y: number, dz: number) => [
+        new Vector3(s * x, y, z + dz - 0.034), new Vector3(s * x, y + 0.038, z + dz),
+        new Vector3(s * x, y, z + dz + 0.034),
+      ]
+      for (const dz of [-0.31, 0.31]) {
+        body.ribbon(black, [arm(0.12, 0.32, dz), arm(0.75, 0.34, 0)], s < 0, true)
+      }
+    }
+  }
+
+  // Narrow gearbox, high cockpit shoulders and a single taper to the tip of the nose.
+  const sections = [
+    // z, half-width, base, shoulder, crown width, crown height
+    [-2.45, 0.13, 0.2, 0.4, 0.09, 0.44],
+    [-1.55, 0.23, 0.13, 0.45, 0.12, 0.55],
+    [-0.46, 0.34, 0.12, 0.57, 0.23, 0.68],
+    [0.57, 0.32, 0.12, 0.55, 0.23, 0.62],
+    [1.24, 0.22, 0.22, 0.48, 0.15, 0.54],
+    [2.34, 0.112, 0.16, 0.27, 0.084, 0.31],
+    [2.64, 0.078, 0.13, 0.18, 0.055, 0.21],
+  ]
+  const hull = sections.map(([z, x, base, shoulder, w, top]) => [
+    new Vector3(x * 0.78, base, z), new Vector3(x, shoulder, z), new Vector3(w, top, z),
+    new Vector3(-w, top, z), new Vector3(-x, shoulder, z), new Vector3(-x * 0.78, base, z),
+  ])
+  body.ribbon(paint, hull, false, true)
+  for (const end of [hull[0], hull[hull.length - 1]]) {
+    body.ribbon(paint, [[end[0], end[1], end[2]], [end[5], end[4], end[3]]], end === hull[0])
+  }
+  body.ribbon(white, sides.map(s => sections.slice(3).map(([z, , , , w, y]) => new Vector3(s * w * 0.39, y + 0.004, z))))
+
+  // Undercut sidepods sweep in towards the rear axle, leaving the black floor exposed.
+  body.block(black, 1.72, 0.065, 2.22, 0, 0.122, -0.28)
+  for (const s of sides) {
+    const pod = (z: number, x: number, y: number) => [
+      new Vector3(s * (x - 0.135), 0.15, z), new Vector3(s * x, y - 0.08, z),
+      new Vector3(s * (x - 0.085), y, z), new Vector3(s * 0.21, y, z),
+    ]
+    const stripe = pod(-0.52, 0.78, 0.46)
+    const shoulder = pod(-0.26, 0.81, 0.501)
+    const inlet = pod(0.56, 0.78, 0.54)
+    stripe[0].z -= 0.2
+    shoulder[0].z -= 0.2
+    body.ribbon(paint, [pod(-1.38, 0.37, 0.234), stripe], s < 0)
+    body.ribbon(white, [stripe, shoulder], s < 0)
+    body.ribbon(paint, [shoulder, pod(0.31, 0.85, 0.57), inlet], s < 0)
+    body.ribbon(paint, [[inlet[0], inlet[1], inlet[2]], [new Vector3(s * 0.22, 0.15, 0.56),
+      new Vector3(s * 0.22, 0.46, 0.56), inlet[3]]], s < 0)
+    body.panel(rubber, 0.35, 0.139, s * 0.519, 0.421, 0.564, 0, Math.PI)
+  }
+
+  // Cockpit surround, helmet and wraparound visor inside the three-point halo.
+  body.shell(rubber, [0.594, 0.276, -0.4, 0.59, 0.13], [0.684, 0.251, -0.38, 0.51, 0.126])
+  body.shell(amber, [0.665, 0.139, -0.234, 0.113, 0.073], [0.835, 0.158, -0.25, 0.11, 0.092],
+    [0.913, 0.099, -0.19, 0.055, 0.055])
+  body.ribbon(glass, [0.733, 0.825].map(y => [
+    new Vector3(-0.163, y, -0.09), new Vector3(-0.163, y, 0.032), new Vector3(-0.075, y, 0.121),
+    new Vector3(0.075, y, 0.121), new Vector3(0.163, y, 0.032), new Vector3(0.163, y, -0.09),
+  ]))
+  body.panel('#88bdea', 0.139, 0.02, 0, 0.803, 0.125, 0, Math.PI)
+  const halo = (x: number, y: number, z: number, dx: number, dz: number) => [
+    new Vector3(x - dx, y, z - dz), new Vector3(x, y + 0.046, z),
+    new Vector3(x + dx, y - 0.013, z + dz),
+  ]
+  body.ribbon(black, [
+    halo(-0.23, 0.655, -0.32, -0.028, 0), halo(-0.263, 0.864, 0.078, -0.028, 0),
+    halo(-0.194, 0.875, 0.32, -0.018, 0.022), halo(0, 0.865, 0.414, 0, 0.03),
+    halo(0.194, 0.875, 0.32, 0.018, 0.022), halo(0.263, 0.864, 0.078, 0.028, 0),
+    halo(0.23, 0.655, -0.32, 0.028, 0),
+  ], false, true)
+  body.beam(black, 0.045, [0, 0.65, 0.54], [0, 0.89, 0.41])
+
+  // High airbox with a narrow dorsal fin running down to the gearbox.
+  body.shell(paint, [0.51, 0.206, -1.74, -0.273, 0.066], [0.931, 0.143, -0.86, -0.303, 0.048],
+    [1.045, 0.092, -0.616, -0.344, 0.036])
+  body.panel(rubber, 0.167, 0.127, 0, 0.922, -0.294, 0, Math.PI)
+  body.ribbon(white, sides.map(s => [new Vector3(s * 0.019, 0.762, -1.66), new Vector3(s * 0.019, 1.035, -0.61)]))
+  body.ribbon(paint, sides.map(s => [new Vector3(s * 0.019, 0.52, -1.63), new Vector3(s * 0.019, 0.762, -1.66)]))
+  for (const s of sides) {
+    const x = s * 0.019
+    body.ribbon(paint, [
+      [new Vector3(x, 0.52, -1.63), new Vector3(x, 0.762, -1.66)],
+      [new Vector3(x, 0.64, -0.63), new Vector3(x, 1.035, -0.61)],
+    ], s < 0)
+  }
+
+  // Two-element wings, upturned flaps and clipped endplates.
+  function wing(span: number, rear: number, front: number, low: number, high: number) {
+    const edge = (x: number, y: number, z: number) => new Vector3(x * span, y, z)
+    const middle = (rear + front) / 2
+    body.ribbon(black, sides.map(s => [edge(s, low + 0.085, middle - 0.08), edge(s, low + 0.04, front),
+      edge(s, low, front), edge(s, low + 0.032, middle - 0.08)]), false, true)
+    body.ribbon(paint, sides.map(s => [edge(s, high, rear), edge(s, low + 0.107, middle + 0.05),
+      edge(s, low + 0.069, middle + 0.05), edge(s, high - 0.055, rear)]), false, true)
+    body.ribbon(white, sides.map(s => [edge(s, high - 0.034, rear - 0.003), edge(s, high, rear - 0.003)]))
+    for (const s of sides) {
+      const plate = [[edge(s, low + 0.02, rear - 0.013), edge(s, high + 0.028, rear - 0.013)],
+        [edge(s, low - 0.008, front), edge(s, high - 0.065, front - 0.038)]]
+      body.ribbon(paint, plate)
+      body.ribbon(paint, plate, true)
+    }
+  }
+  wing(0.995, 2.16, 2.7, 0.084, 0.288)
+  wing(0.616, -2.67, -2.23, 0.697, 0.94)
+  for (const s of sides) {
+    body.beam(black, 0.051, [s * 0.105, 0.34, -2.23], [s * 0.105, 0.747, -2.403], 0.094)
+  }
+  body.block(black, 1.04, 0.075, 1.24, 0, 0.168, -1.98, 0.096)
+  for (const x of [-0.5, -0.26, 0.26, 0.5]) {
+    const vane = [[new Vector3(x, 0.118, -2.6), new Vector3(x, 0.25, -2.6)],
+      [new Vector3(x, 0.122, -2.02), new Vector3(x, 0.18, -2.02)]]
+    body.ribbon(black, vane)
+    body.ribbon(black, vane, true)
+  }
+  body.block(black, 0.198, 0.229, 0.229, 0, 0.352, -2.534)
+  lights.tail(0.126, 0.163, 0, 0.352, -2.655)
 }
 
 function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, paint = VEHICLES.bike.color) {
@@ -552,7 +687,7 @@ export function buildVehicle(scene: Scene, kind: VehicleKind | TrafficKind, pain
   const lights = vehicleLights(scene)
   const model: VehicleModel = { root, body, wheels: [], setBraking: lights.setBraking }
   const panels = parts(scene)
-  const build = { sports, pickup, bike, f1: sports, hatch, van, bus }[kind]
+  const build = { sports, pickup, bike, f1, hatch, van, bus }[kind]
   build(scene, model, panels, lights, paint)
 
   const gloss = new StandardMaterial('paint', scene)
