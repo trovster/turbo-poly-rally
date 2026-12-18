@@ -227,7 +227,7 @@ test('saved custom tracks retain jumps and older loop-only saves still load', ()
   }
 })
 
-test('Ghost mode passes through traffic and barriers, then restores collisions', () => {
+test('Ghost mode passes through traffic until it expires while barriers remain active', () => {
   const { engine, scene, road } = world()
   try {
     const car = new Car(scene, 'sports')
@@ -243,8 +243,6 @@ test('Ghost mode passes through traffic and barriers, then restores collisions',
     const before = [car.s, car.d, car.v]
     traffic.bump(vehicle, car, 0.016)
     assert.deepEqual([car.s, car.d, car.v], before)
-    car.takeDamage(100)
-    assert.equal(car.damage, 0)
     car.ghost = 0.01
     car.update(0.02, { steer: 0, throttle: 0, brake: 0 }, road, 8)
     assert.equal(car.ghost, 0)
@@ -253,8 +251,14 @@ test('Ghost mode passes through traffic and barriers, then restores collisions',
     assert(car.model.root.getChildMeshes().every(m => m.visibility === 1))
     car.ghost = 1
     car.d = 12
+    car.phi = car.psi = Math.PI / 2
+    car.v = 35
+    car.hit = 0
     car.update(0.016, { steer: 0, throttle: 0, brake: 0 }, road, 8)
-    assert.equal(car.d, 12, 'Ghost mode was stopped by a barrier')
+    assert(car.d < 9, 'Ghost mode must stay inside the roadside barrier')
+    assert(car.hit > 0, 'barrier impacts must still count during Ghost mode')
+    car.takeDamage(car.hit)
+    assert(car.damage > 0, 'Ghost mode must not prevent barrier damage')
     assert(car.model.root.getChildMeshes().every(m => m.visibility === 0.4))
     car.ghost = 0
     car.update(0, { steer: 0, throttle: 0, brake: 0 }, road, 8)

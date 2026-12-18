@@ -444,7 +444,7 @@ export class Game {
 
     // Knocks into walls and other vehicles (car.hit is the hardest this frame, in m/s): sound, jolt, damage.
     this.knockCooldown -= dt
-    if (car.hit > 3 && this.knockCooldown <= 0 && car.ghost <= 0) {
+    if (car.hit > 3 && this.knockCooldown <= 0) {
       if (!auto) this.sound?.bump(car.hit / 20)
       chase.shake(Math.min(1, car.hit / 15))
       this.knockCooldown = 0.35

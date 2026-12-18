@@ -333,7 +333,7 @@ export class UI {
         <div class="cheer" aria-live="polite"></div>
         <div class="boost">BOOST!</div><div class="wrong">Wrong way! &#8634;</div><div class="pop">&#9889;</div>
         <div class="race-map"></div><div class="nearby"></div>
-        <div class="pill"><b class="mph">0</b><small>mph</small><span class="sep"></span><span class="mi">0.00</span><small>mi</small><span class="power-timers"><span class="boost-timer"><span>⚡</span><b>0.0</b><small>s</small></span><span class="ghost-timer"><span>👻</span><b>0.0</b><small>s</small></span></span></div>
+        <div class="pill"><span class="hud-metric"><b class="mph">0</b><small>mph</small></span><span class="sep"></span><span class="hud-metric"><b class="mi">0.00</b><small>mi</small></span><span class="power-timers"><span class="hud-metric boost-timer"><span class="power-icon">⚡</span><b>0.0</b><small>s</small></span><span class="hud-metric ghost-timer"><span class="power-icon">👻</span><b>0.0</b><small>s</small></span></span></div>
         <button class="round pause-btn" aria-label="Pause"><svg viewBox="0 0 48 48"><path d="M16 11v26M32 11v26" stroke="#fff" stroke-width="8" stroke-linecap="round"/></svg></button></div>
       <div class="touch">
         <div class="extras"><button class="pad round horn" data-c="horn" aria-label="Horn">${hornIcon}${kbd('H')}</button><button class="pad round lights" data-c="lights" aria-label="Toggle headlights">${flashIcon}${kbd('L')}</button><button class="pad round flash" data-c="flash" aria-label="Flash lights">${flashIcon}${kbd('F')}</button></div>

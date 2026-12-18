@@ -55,7 +55,7 @@ export class Car {
   steerInput = 0
   /** extra speed from boost pads, decays over time */
   boost = 0
-  /** Seconds of passing through vehicles and roadside barriers. */
+  /** Seconds of passing through other vehicles; roadside barriers still apply. */
   ghost = 0
   private ghosting = false
   distance = 0
@@ -120,7 +120,6 @@ export class Car {
   }
 
   takeDamage(impact: number) {
-    if (this.ghost > 0) return
     this.damage = Math.min(1, this.damage + Math.max(0, impact - 4) * 0.011 / this.stats.strength)
   }
 
@@ -193,7 +192,7 @@ export class Car {
 
     // Roadside barrier, against the car's body (not its centre): slide along it, scrub speed, turn back to parallel.
     const edge = limit + WALL - this.extentD
-    if (this.ghost <= 0 && Math.abs(this.d) > edge) {
+    if (Math.abs(this.d) > edge) {
       this.d = Math.sign(this.d) * edge
       if (Math.sign(Math.sin(this.psi) * this.v) === Math.sign(this.d)) {
         // Lose only the into-the-barrier part of the speed, then carry on parallel to it.

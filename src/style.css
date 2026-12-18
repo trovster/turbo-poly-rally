@@ -1235,13 +1235,18 @@ body.keys kbd {
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 5px;
   padding: 8px 20px;
   border-radius: 30px;
   background: #3b2a6bcc;
   color: #fff;
   box-shadow: 0 4px 14px #1d124066;
+}
+.hud-metric {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
 }
 .pill b {
   font-size: 30px;
@@ -1252,11 +1257,6 @@ body.keys kbd {
 .pill small {
   font-size: 13px;
   opacity: 0.8;
-}
-.pill .mi {
-  font-size: 20px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 .sep {
   align-self: stretch;
@@ -1962,8 +1962,6 @@ h2 {
 .boost-timer,
 .ghost-timer {
   display: none;
-  align-items: baseline;
-  gap: 4px;
   padding: 8px 14px;
   background: #ffd23f;
   color: #3b2a6b;
@@ -1972,7 +1970,7 @@ h2 {
 .hud.ghosting .power-timers,
 .hud.ghosting .ghost-timer,
 .hud.boosting .boost-timer { display: flex; }
-.power-timers b { min-width: 3ch; font-size: 24px; }
+.power-icon { align-self: center; font-size: 16px; line-height: 1; }
 .ghost-timer { background: #8eeeff; }
 .hud.ghosting .pill { box-shadow: 0 0 0 2px #8eeeff, 0 0 24px #8eeeff77; }
 .hud.phasing .pop { color: #8eeeff; font-size: 36px; font-weight: 900; white-space: nowrap; }
