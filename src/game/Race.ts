@@ -124,7 +124,7 @@ export class Race {
       p.car.update(0, NEUTRAL, this.road, this.limit)
     } else {
       for (const r of this.racers) if (!r.player) this.drive(r, dt)
-      this.contacts(dt)
+      this.contacts()
       for (const r of this.racers) {
         if (r.finish === undefined && r.car.s >= this.goal) r.finish = time - (r.car.s - this.goal) / Math.max(1, r.car.v)
       }
@@ -220,8 +220,12 @@ export class Race {
     car.update(dt, { steer, throttle: car.v < vt ? 1 : 0, brake }, road, this.limit)
   }
 
-  /** Cars as boxes in road space: slide apart sideways and swap a little speed, a bump not a wall. */
-  private contacts(dt: number) {
+  /**
+   * Cars as boxes in road space (sized and angled from each car): push them fully apart along whichever
+   * axis overlaps least, so bodies never sink into each other. Side by side: a sideways nudge;
+   * nose to tail: the one behind stops at the bumper and they share the speed difference.
+   */
+  private contacts() {
     const all = this.racers
     for (let i = 0; i < all.length; i++) {
       for (let j = i + 1; j < all.length; j++) {
@@ -229,20 +233,34 @@ export class Race {
         const b = all[j].car
         const ds = this.gap(a, b)
         const dd = b.d - a.d
-        if (Math.abs(ds) >= 4.4 || Math.abs(dd) >= 2) continue
-        const push = Math.min((2 - Math.abs(dd)) / 2, 10 * dt)
-        const side = dd > 0 || (dd === 0 && i % 2) ? 1 : -1
-        a.d -= side * push
-        b.d += side * push
+        const ps = a.extentS + b.extentS - Math.abs(ds)
+        const pd = a.extentD + b.extentD - Math.abs(dd)
+        if (ps <= 0 || pd <= 0) continue
+        let knock: number
+        if (pd < ps) {
+          const side = dd > 0 || (dd === 0 && i % 2) ? 1 : -1
+          a.d -= (side * pd) / 2
+          b.d += (side * pd) / 2
+          knock = Math.abs(a.v * Math.sin(a.psi) - b.v * Math.sin(b.psi))
+          a.v *= 0.985
+          b.v *= 0.985
+        } else {
+          const [rear, front] = ds > 0 ? [a, b] : [b, a]
+          rear.s -= ps / 2
+          front.s += ps / 2
+          const dv = rear.v - front.v
+          knock = Math.max(0, dv)
+          if (dv > 0) {
+            rear.v -= dv * 0.6
+            front.v += dv * 0.4
+          }
+        }
         // AI cars are never shoved off the asphalt.
         if (!all[i].player) a.d = clamp(a.d, -AI_EDGE, AI_EDGE)
         if (!all[j].player) b.d = clamp(b.d, -AI_EDGE, AI_EDGE)
-        const [rear, front] = ds > 0 ? [a, b] : [b, a]
-        const dv = rear.v - front.v
-        if (dv > 0) {
-          rear.v -= dv * 0.4
-          front.v += dv * 0.2
-        }
+        a.refresh(this.road)
+        b.refresh(this.road)
+        if (all[i].player || all[j].player) this.player.car.hit = Math.max(this.player.car.hit, knock)
       }
     }
   }

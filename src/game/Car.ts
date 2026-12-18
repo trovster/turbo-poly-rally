@@ -30,6 +30,8 @@ export const STATS: Record<VehicleKind, Stats> = {
 }
 
 const REVERSE = 8
+/** Scenery is placed for a car half-width of about 1.1 m at roadsideLimit: the wall is this far beyond it. */
+const WALL = 1.1
 const ASSIST = 0.5 // gentle self-straightening when not steering, on the road
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -60,6 +62,11 @@ export class Car {
   skidding = false
   /** shared tyre-mark mesh, if the scene has one */
   skids?: SkidMarks
+  /** body half-length and half-width (m), from the model */
+  halfLen: number
+  halfWid: number
+  /** hardest knock this frame (m/s of speed lost into a wall or another car); Game reads and clears it */
+  hit = 0
   private roll = 0
   private static ids = 0
   private id = Car.ids++
@@ -69,6 +76,9 @@ export class Car {
     this.stats = STATS[kind]
     this.model = buildVehicle(scene, kind, paint)
     this.model.root.rotationQuaternion = new Quaternion()
+    const { min, max } = this.model.root.getHierarchyBoundingVectors(true)
+    this.halfLen = Math.max(max.z, -min.z)
+    this.halfWid = Math.max(max.x, -min.x)
 
     const shadow = MeshBuilder.CreateDisc('carShadow', { radius: kind === 'bike' ? 0.65 : 1.8, tessellation: 16 }, scene)
     const mat = new StandardMaterial('shadowMat', scene)
@@ -90,6 +100,16 @@ export class Car {
 
   get topSpeed() {
     return this.stats.topSpeed
+  }
+
+  /** Half-size of the car's box across the road (d), allowing for the angle it's at. */
+  get extentD() {
+    return Math.abs(Math.sin(this.phi)) * this.halfLen + Math.abs(Math.cos(this.phi)) * this.halfWid
+  }
+
+  /** Half-size of the car's box along the road (s). */
+  get extentS() {
+    return Math.abs(Math.cos(this.phi)) * this.halfLen + Math.abs(Math.sin(this.phi)) * this.halfWid
   }
 
   update(dt: number, c: Controls, road: Road, limit: number) {
@@ -142,13 +162,15 @@ export class Car {
     this.d += this.v * Math.sin(this.psi) * dt
     this.phi = wrap(this.phi - k * ds)
     this.psi = wrap(this.psi - k * ds)
-    this.distance += Math.max(0, ds)
+    this.distance += Math.abs(ds)
 
-    // Soft roadside barrier: slide along it, scrub speed, turn the car back to parallel.
-    if (Math.abs(this.d) > limit) {
-      this.d = Math.sign(this.d) * limit
+    // Roadside barrier, against the car's body (not its centre): slide along it, scrub speed, turn back to parallel.
+    const edge = limit + WALL - this.extentD
+    if (Math.abs(this.d) > edge) {
+      this.d = Math.sign(this.d) * edge
       if (Math.sign(Math.sin(this.psi) * this.v) === Math.sign(this.d)) {
         // Lose only the into-the-barrier part of the speed, then carry on parallel to it.
+        this.hit = Math.max(this.hit, Math.abs(this.v * Math.sin(this.psi)))
         this.v *= Math.abs(Math.cos(this.psi)) * (1 - 0.8 * dt)
         this.psi = Math.cos(this.psi) >= 0 ? 0 : Math.PI
         this.phi = Math.cos(this.phi) >= 0 ? 0 : Math.PI
@@ -167,6 +189,11 @@ export class Car {
     this.place(road, dt, yawRate)
   }
 
+  /** Re-place the model after something else moved the car (a collision push). */
+  refresh(road: Road) {
+    this.place(road, 0, 0)
+  }
+
   private place(road: Road, dt: number, yawRate: number) {
     const f = road.frameAt(this.s)
     this.up.copyFrom(f.up)
@@ -179,6 +206,7 @@ export class Car {
     Quaternion.RotationQuaternionFromAxisToRef(right, f.up, fwd, root.rotationQuaternion!)
 
     // Visual body roll (bike leans into turns), pitch under acceleration, wheel spin and steer.
+    if (dt === 0) return
     const lateral = this.v * yawRate
     const targetRoll = this.stats.lean < 0 ? clamp(Math.atan(lateral / 9.8), -0.7, 0.7) * -1 : clamp(lateral * this.stats.lean * 0.1, -0.12, 0.12)
     const ease = 1 - Math.exp(-8 * dt)

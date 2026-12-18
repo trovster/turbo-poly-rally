@@ -89,15 +89,15 @@ export class Sound {
     if (on) this.ctx.resume()
   }
 
-  /** Dull thump for a bump into another vehicle. */
-  bump() {
+  /** Dull thump for a bump into another vehicle or a wall; strength 0–1. */
+  bump(strength = 0.7) {
     const t = this.ctx.currentTime
     const o = this.ctx.createOscillator()
     const gain = this.ctx.createGain()
     o.type = 'sine'
     o.frequency.setValueAtTime(140, t)
     o.frequency.exponentialRampToValueAtTime(45, t + 0.25)
-    gain.gain.setValueAtTime(0.4, t)
+    gain.gain.setValueAtTime(0.15 + 0.45 * Math.min(1, strength), t)
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3)
     o.connect(gain).connect(this.master)
     o.start(t)

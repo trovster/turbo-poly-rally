@@ -1,0 +1,130 @@
+import { InstancedMesh, MeshBuilder, Scene, Vector3 } from '@babylonjs/core'
+import { box, makeProp } from '../world/Environment'
+import type { Road } from '../world/Road'
+import type { Car } from './Car'
+import type { CheckpointHud, CheckpointResult } from './Game'
+
+const SPACING = 1000 // metres between gates
+const COUNTDOWN = 3
+const WALL = 1.1 // as Car: the roadside wall is this far beyond roadsideLimit
+
+/**
+ * Seconds a gate is worth: the time to drive SPACING at a fraction of the car's top speed. Generous at first
+ * (55%), tightening to 80% by the 20th gate, so faster cars get less time and every run ends eventually.
+ */
+const bonus = (car: Car, passed: number) => Math.round(SPACING / (car.topSpeed * Math.min(0.8, 0.55 + passed * 0.0125)))
+
+/** Checkpoint mode: race the clock down an endless road; each gate you drive through adds time. */
+export class Checkpoints {
+  /** a gate was passed and `bonus` seconds were added */
+  onPass?: (bonus: number) => void
+  /** set once, when the clock has run out and the car has rolled to a stop */
+  result?: CheckpointResult
+  private road: Road
+  private car: Car
+  private clock = 0
+  private time: number
+  private passed = 0
+  private start: number
+  private gates: { s: number; mesh: InstancedMesh }[] = []
+  private overFor = 0
+
+  constructor(scene: Scene, road: Road, car: Car, roadsideLimit: number) {
+    this.road = road
+    this.car = car
+    this.start = car.s
+    this.time = bonus(car, 0) + 5
+    const source = gateMesh(scene, roadsideLimit + WALL + 0.5)
+    let s = this.start
+    for (let i = 0; i < 2; i++) {
+      s = this.clear(s + SPACING)
+      this.gates.push({ s, mesh: source.createInstance('gate') })
+      this.put(this.gates[i])
+    }
+  }
+
+  /** True during the countdown: the car must stay put. */
+  get frozen() {
+    return this.clock < COUNTDOWN
+  }
+
+  get over() {
+    return this.time <= 0
+  }
+
+  /** The first s at or after `s` where a gate can stand: not on a boost pad or loop. */
+  private clear(s: number) {
+    while ([0, 6, 12].some((o) => this.road.frameAt(s + o).feature)) s += 6
+    return s
+  }
+
+  private put(g: { s: number; mesh: InstancedMesh }) {
+    const f = this.road.frameAt(g.s)
+    g.mesh.position.copyFrom(f.pos)
+    g.mesh.rotation.y = Math.atan2(f.tangent.x, f.tangent.z)
+  }
+
+  /** Call after the car has moved. */
+  update(dt: number): CheckpointHud {
+    this.clock += dt
+    if (!this.frozen && !this.over) {
+      this.time = Math.max(0, this.time - dt)
+      const next = this.gates[0]
+      if (this.car.s >= next.s && !this.over) {
+        const add = bonus(this.car, this.passed)
+        this.passed++
+        this.time += add
+        // The passed gate leapfrogs to become the one after next.
+        next.s = this.clear(this.gates[1].s + SPACING)
+        this.put(next)
+        this.gates.push(this.gates.shift()!)
+        this.onPass?.(add)
+      }
+    }
+    if (this.over && !this.result) {
+      this.overFor += dt
+      if (this.overFor > 2.5 || (this.overFor > 0.5 && this.car.speed < 1)) {
+        this.result = { distance: Math.max(0, this.car.s - this.start), checkpoints: this.passed, time: this.clock - COUNTDOWN }
+      }
+    }
+    return {
+      time: this.time,
+      passed: this.passed,
+      next: Math.max(0, this.gates[0].s - this.car.s),
+      countdown: this.clock < COUNTDOWN ? COUNTDOWN - Math.floor(this.clock) : this.clock < COUNTDOWN + 1 ? 0 : null,
+      over: this.over,
+    }
+  }
+
+  dispose() {
+    for (const g of this.gates) g.mesh.dispose()
+  }
+}
+
+/** An arcade checkpoint arch: striped posts either side and a chequered banner across the road. */
+function gateMesh(scene: Scene, half: number) {
+  const parts: Parameters<typeof makeProp>[2] = []
+  for (const side of [-1, 1]) {
+    const x = side * half
+    parts.push([box(0.9, 8.6, 0.9, x, 0, 0), '#ffd23f'])
+    for (const y of [1.2, 3.2]) parts.push([box(0.96, 0.8, 0.96, x, y, 0), '#ff4f8b'])
+    parts.push([MeshBuilder.CreateSphere('knob', { diameter: 1.4, segments: 4 }), '#ff7a1a'])
+    parts[parts.length - 1][0].position.set(x, 9.1, 0)
+    parts[parts.length - 1][0].bakeCurrentTransformIntoVertices()
+  }
+  // Banner: orange trim round two rows of chequers.
+  parts.push([box(half * 2 + 0.9, 0.4, 0.5, 0, 8.2, 0), '#ff7a1a'])
+  parts.push([box(half * 2 + 0.9, 0.4, 0.5, 0, 5.4, 0), '#ff7a1a'])
+  const n = Math.round((half * 2) / 1.4)
+  const w = (half * 2) / n
+  for (let i = 0; i < n; i++) {
+    for (let row = 0; row < 2; row++) {
+      parts.push([box(w, 1.2, 0.4, -half + w * (i + 0.5), 5.8 + row * 1.2, 0), (i + row) % 2 ? '#fff6ea' : '#2b2540'])
+    }
+  }
+  // Chequered line across the road.
+  for (let i = 0; i < 14; i++) parts.push([box(1, 0.04, 0.9, -6.5 + i, 0.02, 0), i % 2 ? '#fff6ea' : '#2b2540'])
+  const mesh = makeProp(scene, 'checkpointGate', parts)
+  mesh.position = Vector3.Zero()
+  return mesh
+}

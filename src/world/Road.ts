@@ -9,6 +9,10 @@ const BEHIND = 2
 const STUB = 4 // sections built down a side road you haven't taken (yet)
 const MOUTH = 2 // samples either side of a junction's centre left open
 const KEEP = 450 // metres: sections of roads you've left are kept this close to the car
+const MAX_BACK = 3000 // samples (9 km) of the road behind you that you can still drive back along
+const DEPTH = 3 // roads you can retrace back through (each joined to the one before at a junction)
+const GRID = 32 // metres: cell size of the sample index used for clearance checks
+const cellKey = (i: number, j: number) => (i + 32768) * 65536 + (j + 32768)
 
 /** mulberry32: small seeded PRNG so a road can be reproduced from its seed. */
 export function rng(seed: number): () => number {
@@ -64,6 +68,17 @@ export interface RoadOptions {
   crazy?: boolean
   /** a closed, pre-built circuit (from the track designer) instead of the endless road */
   circuit?: Sample[]
+  /** side roads at junctions (endless road only; default true) */
+  junctions?: boolean
+  /** the road also carries on behind the start, so you can turn round and drive the other way */
+  behind?: boolean
+}
+
+/** Where a road's start joins another road: a side road's junction on its parent, or the start of the road behind you. */
+export interface Link {
+  path: Path
+  /** global sample index on `path` */
+  index: number
 }
 
 interface Step {
@@ -262,6 +277,8 @@ export class Path {
   junctions: Junction[] = []
   /** true for side roads (they start with give-way lines) */
   branch = false
+  /** where this road's start joins another, so you can drive back onto it */
+  link?: Link
   private pos: Vector3
   private yaw0: number
   private loopRun: Sample[] = []
@@ -316,7 +333,13 @@ export class Path {
         this.loopRun = []
       }
       this.samples.push(sample)
+      this.road.index(sample, true)
     }
+  }
+
+  /** First section index whose samples all still exist. */
+  get firstSection() {
+    return this.closed ? -Infinity : Math.ceil(this.base / PER_SECTION)
   }
 
   sample(globalIndex: number): Sample {
@@ -324,7 +347,7 @@ export class Path {
     return this.samples[Math.max(0, Math.min(this.samples.length - 1, globalIndex - this.base))]
   }
 
-  /** Interpolated road frame at distance s along the centre line. */
+  /** Interpolated road frame at distance s along the centre line (carried on straight past the ends). */
   frameAt(s: number) {
     const f = s / this.step
     const i = Math.floor(f)
@@ -333,8 +356,10 @@ export class Path {
     const t = Math.max(0, Math.min(1, f - i))
     const tangent = Vector3.Lerp(a.tangent, b.tangent, t).normalize()
     const right = Vector3.Lerp(a.right, b.right, t).normalize()
+    const pos = Vector3.Lerp(a.pos, b.pos, t)
+    if (a === b) pos.addInPlace(a.tangent.scale(s - a.s))
     return {
-      pos: Vector3.Lerp(a.pos, b.pos, t),
+      pos,
       tangent,
       right,
       up: Vector3.Cross(tangent, right).normalize(),
@@ -358,7 +383,10 @@ export class Path {
   }
 }
 
-/** The road network: the road you're on (`active`), side roads ahead, and roads you've left behind. */
+/**
+ * The road network: the road you're on (`active`), side roads, and the roads you came along. Roads keep
+ * their shape (samples) while you might drive back along them; their sections (meshes) are only built near you.
+ */
 export class Road {
   scene: Scene
   env: Environment
@@ -368,22 +396,37 @@ export class Road {
   paths: Path[] = []
   active: Path
   private pickupSource?: Mesh
-  private nextSeed: number
+  /** which way along the active road the car is travelling, and where it was last frame */
+  private dir = 1
+  private lastS = 0
+  /** samples of every live road by GRID cell, for clearance checks */
+  private grid = new Map<number, Sample[]>()
 
   constructor(scene: Scene, env: Environment, seed: number, options: RoadOptions = {}) {
     this.scene = scene
     this.env = env
     this.seed = seed
-    this.nextSeed = seed
     this.crazy = !!options.crazy
     this.material = new StandardMaterial('roadMat', scene)
     this.material.specularColor = Color3.Black()
     this.material.backFaceCulling = false
     this.material.freeze()
-    this.active = new Path(this, seed, Vector3.Zero(), 0, { circuit: options.circuit, crazy: this.crazy, junctions: !options.circuit })
+    const junctions = !options.circuit && options.junctions !== false
+    this.active = new Path(this, seed, Vector3.Zero(), 0, { circuit: options.circuit, crazy: this.crazy, junctions })
     this.paths.push(this.active)
-    if (!options.circuit) this.active.generate(PER_SECTION * (AHEAD + 2))
-    this.update(0)
+    if (options.circuit) for (const p of options.circuit) this.index(p, true)
+    else {
+      this.active.generate(PER_SECTION * (AHEAD + 2))
+      if (options.behind) {
+        // The road behind the start: another road heading the other way, joined start to start.
+        const back = new Path(this, (Math.imul(seed ^ 0x5bd1e995, 2654435761) >>> 0) % 1e9, Vector3.Zero(), Math.PI, { crazy: this.crazy, junctions })
+        back.generate((STUB + 1) * PER_SECTION + 1)
+        back.link = { path: this.active, index: 0 }
+        this.active.link = { path: back, index: 0 }
+        this.paths.push(back)
+      }
+    }
+    this.update(0, undefined, Infinity)
   }
 
   // The car and traffic drive on the active road.
@@ -396,8 +439,9 @@ export class Road {
   get step() {
     return this.active.step
   }
+  /** Where the active road stops: nowhere if its start joins another road. */
   get minS() {
-    return this.active.minS
+    return this.active.link ? -Infinity : this.active.minS
   }
   get samples() {
     return this.active.samples
@@ -409,20 +453,34 @@ export class Road {
     return this.active.frameAt(s)
   }
 
-  /** Every sample of every live road (for terrain and clearance checks). */
-  *allSamples() {
-    for (const path of this.paths) yield* path.samples
+  /** Add (or remove) a sample in the clearance index. */
+  index(p: Sample, add: boolean) {
+    const k = cellKey(Math.floor(p.pos.x / GRID), Math.floor(p.pos.z / GRID))
+    const cell = this.grid.get(k)
+    if (add) {
+      if (cell) cell.push(p)
+      else this.grid.set(k, [p])
+    } else if (cell) {
+      const i = cell.indexOf(p)
+      if (i >= 0) cell.splice(i, 1)
+      if (!cell.length) this.grid.delete(k)
+    }
   }
 
   /** True if a circle of `radius` at world (x, z) stays clear of every road surface (plus margin). */
   isClear(x: number, z: number, radius: number, margin = 1.5) {
     const limit = HALF_WIDTH + margin + radius
     const l2 = limit * limit
-    for (const path of this.paths) {
-      for (const p of path.samples) {
-        const dx = p.pos.x - x
-        const dz = p.pos.z - z
-        if (dx * dx + dz * dz < l2) return false
+    const r = Math.ceil(limit / GRID)
+    const ci = Math.floor(x / GRID)
+    const cj = Math.floor(z / GRID)
+    for (let i = ci - r; i <= ci + r; i++) {
+      for (let j = cj - r; j <= cj + r; j++) {
+        for (const p of this.grid.get(cellKey(i, j)) ?? []) {
+          const dx = p.pos.x - x
+          const dz = p.pos.z - z
+          if (dx * dx + dz * dz < l2) return false
+        }
       }
     }
     return true
@@ -443,30 +501,45 @@ export class Road {
   }
 
   /**
-   * If the car has driven into a side road's mouth, carry it over onto that road
-   * (re-expressing its position and heading in the side road's coordinates). Returns true if it switched.
+   * Move the car onto `to`, re-expressing its position and heading in that road's coordinates.
+   * `pos` is the car's world position and q a sample of `to` near it.
    */
-  branch(car: { s: number; d: number; phi: number; psi: number; position: Vector3; forward: Vector3 }) {
+  private carry(car: CarLike, to: Path, q: Sample, pos: Vector3) {
+    const old = this.active.frameAt(car.s)
+    const vel = old.tangent.scale(Math.cos(car.psi)).addInPlace(old.right.scale(Math.sin(car.psi)))
+    const rel = pos.subtract(q.pos)
+    const s = q.s + Vector3.Dot(rel, q.tangent)
+    const f = to.frameAt(s)
+    car.phi = Math.atan2(Vector3.Dot(car.forward, f.right), Vector3.Dot(car.forward, f.tangent))
+    car.psi = Math.atan2(Vector3.Dot(vel, f.right), Vector3.Dot(vel, f.tangent))
+    car.s = s
+    car.d = Vector3.Dot(pos.subtract(f.pos), f.right)
+    this.active = to
+    this.lastS = s
+  }
+
+  /** If the car has driven into a side road's mouth, carry it over onto that road. Returns true if it switched. */
+  branch(car: CarLike) {
     for (const j of this.active.junctions) {
       const c = j.child
       if (!c || Math.abs(j.s - car.s) > HALF_WIDTH + 4) continue
       const p0 = c.sample(0)
       const rel = car.position.subtract(p0.pos)
-      const sc = Vector3.Dot(rel, p0.tangent)
-      const dc = Vector3.Dot(rel, p0.right)
-      if (sc < 0.3 || Math.abs(dc) > HALF_WIDTH) continue
-      const old = this.active.frameAt(car.s)
-      const vel = old.tangent.scale(Math.cos(car.psi)).addInPlace(old.right.scale(Math.sin(car.psi)))
-      const f = c.frameAt(sc)
-      car.phi = Math.atan2(Vector3.Dot(car.forward, f.right), Vector3.Dot(car.forward, f.tangent))
-      car.psi = Math.atan2(Vector3.Dot(vel, f.right), Vector3.Dot(vel, f.tangent))
-      car.s = sc
-      car.d = dc
-      j.child = undefined // the old road is now just scenery; it fades out with distance
-      this.active = c
+      if (Vector3.Dot(rel, p0.tangent) < 0.3 || Math.abs(Vector3.Dot(rel, p0.right)) > HALF_WIDTH) continue
+      this.carry(car, c, p0, car.position)
+      this.dir = 1
       return true
     }
     return false
+  }
+
+  /** If the car has driven back off the start of the active road onto the road it joins, carry it over. */
+  relink(car: CarLike) {
+    const path = this.active
+    const link = path.link
+    if (!link || path.closed || car.s >= path.minS) return false
+    this.carry(car, link.path, link.path.sample(link.index), path.frameAt(car.s).pos.addInPlace(path.frameAt(car.s).right.scale(car.d)))
+    return true
   }
 
   /** Create the side road for a junction (samples only; sections are built as the car approaches). */
@@ -475,72 +548,134 @@ export class Road {
     const p = path.sample(j.index)
     const start = p.pos.add(p.right.scale(j.side * HALF_WIDTH))
     const yaw = Math.atan2(p.tangent.x, p.tangent.z) + (j.side * Math.PI) / 2
-    this.nextSeed = (Math.imul(this.nextSeed ^ (j.index + 1), 2654435761) >>> 0) % 1e9
-    const child = new Path(this, this.nextSeed, start, yaw, { crazy: this.crazy, junctions: true, firstJunction: STUB * PER_SECTION * STEP + 150 })
+    // Seeded from the junction, so the same side road comes back if you return to it later.
+    const seed = (Math.imul(path.seed ^ Math.imul(j.index + 1, 0x9e3779b1) ^ (j.side + 2), 2654435761) >>> 0) % 1e9
+    const child = new Path(this, seed, start, yaw, { crazy: this.crazy, junctions: true, firstJunction: STUB * PER_SECTION * STEP + 150 })
     child.branch = true
+    child.link = { path, index: j.index }
     child.generate((STUB + 1) * PER_SECTION + 1)
     j.child = child
     this.paths.push(child)
   }
 
+  /** Forget a road: its sections, its samples, and every reference to it. */
   private drop(path: Path) {
     path.prune()
-    for (const j of path.junctions) if (j.child) this.drop(j.child)
+    for (const p of path.samples) this.index(p, false)
     this.paths = this.paths.filter((p) => p !== path)
+    for (const other of this.paths) {
+      if (other.link?.path === path) other.link = undefined
+      for (const j of other.junctions) if (j.child === path) j.child = undefined
+    }
   }
 
-  /** Keep sections around the car's distance s on the active road; build side roads ahead; fade out the rest. */
-  update(s: number, focus?: Vector3) {
+  /** Is a junction's mouth inside a built section of its road? */
+  private live(path: Path, j: Junction) {
+    return [j.index - 10, j.index + 10].some((i) => path.sections.has(Math.floor(i / PER_SECTION)))
+  }
+
+  /**
+   * Keep sections around the car on the active road (more of them the way it's heading), build side roads
+   * and the road its start joins as the car nears them, and forget roads it can no longer get back to.
+   */
+  update(s: number, focus?: Vector3, budget = 1) {
     const path = this.active
-    const current = Math.floor(s / (path.step * PER_SECTION))
+    const ds = s - this.lastS
+    this.lastS = s
+    if (Math.abs(ds) > 0.05) this.dir = Math.sign(ds)
+    const span = path.step * PER_SECTION
+    const current = Math.floor(s / span)
     const count = path.closed ? Math.ceil(path.closed / PER_SECTION) : Infinity
+    const wrap = (k: number) => (path.closed ? ((k % count) + count) % count : k)
     if (!path.closed) {
       const need = (current + AHEAD + 2) * PER_SECTION + 1
       if (path.end < need) path.generate(need - path.end)
     }
-    const wanted = new Set<number>()
-    for (let k = current - BEHIND; k <= current + AHEAD; k++) {
-      if (path.closed) wanted.add(((k % count) + count) % count)
-      else if (k >= 0) wanted.add(k)
+    const lo = current - (this.dir > 0 ? BEHIND : AHEAD)
+    const hi = current + (this.dir > 0 ? AHEAD : BEHIND)
+    const first = path.firstSection
+    // Nearest first; the car's own section and its neighbours can't wait.
+    for (let o = 0; o <= AHEAD; o++) {
+      for (const k of o ? [current + o, current - o] : [current]) {
+        if (k < lo || k > hi || k < first || path.sections.has(wrap(k))) continue
+        if (o > 1 && budget <= 0) continue
+        if (o > 1) budget--
+        this.build(path, wrap(k))
+      }
     }
-    for (const k of wanted) if (!path.sections.has(k)) this.build(path, k)
-    path.prune((k) => wanted.has(k))
-    const keepFrom = Math.max(0, current - BEHIND) * PER_SECTION
-    if (!path.closed && keepFrom > path.base) {
-      path.samples.splice(0, keepFrom - path.base)
-      path.base = keepFrom
+    const keep = new Set<number>()
+    for (let k = Math.max(lo, first); k <= hi; k++) keep.add(wrap(k))
+    path.prune((k) => keep.has(k))
+
+    if (!path.closed) {
+      // Far behind (in samples, whichever way you're going) the road is forgotten and becomes a dead end.
+      const keepFrom = Math.floor((Math.floor(s / path.step) - MAX_BACK) / PER_SECTION) * PER_SECTION
+      if (keepFrom > path.base) {
+        for (const p of path.samples.splice(0, keepFrom - path.base)) this.index(p, false)
+        path.base = keepFrom
+        path.link = undefined
+        path.junctions = path.junctions.filter((j) => j.index >= keepFrom)
+      }
     }
 
-    // Side roads: build their first sections as you approach; drop the ones you drove past.
-    let budget = 1
+    // Side roads: build their first sections as you approach.
     const children = new Set<Path>()
-    path.junctions = path.junctions.filter((j) => {
-      if (j.s < s - 250) {
-        if (j.child) this.drop(j.child)
-        return false
-      }
-      if (!j.child) return true
+    for (const j of path.junctions) {
+      if (!j.child || !this.live(path, j)) continue
       children.add(j.child)
-      if (j.s - s < (AHEAD + 1) * PER_SECTION * STEP) {
-        for (let k = 0; k < STUB && budget > 0; k++) {
-          if (!j.child.sections.has(k)) {
-            this.build(j.child, k)
-            budget--
-          }
+      for (let k = 0; k < STUB && budget > 0; k++) {
+        if (!j.child.sections.has(k)) {
+          this.build(j.child, k)
+          budget--
         }
       }
-      return true
-    })
+    }
 
-    // Roads you've left: keep only what's still near the car, then forget them.
+    // Heading back towards the start of a road that joins another: build that road on from where they meet,
+    // as far as the fog (start to start, straight on; at a junction, both ways along the road you'll come out on).
+    const link = path.link
+    const linked = new Set<number>()
+    const back = (s - path.minS) / span
+    if (link && !path.closed && (back < 1 || (this.dir < 0 && back < AHEAD))) {
+      const kl = Math.floor(link.index / PER_SECTION)
+      const n = this.dir < 0 ? AHEAD - 1 - Math.floor(back) : 1
+      const ks = link.path.link?.path === path ? [...Array(n + 1).keys()] : [0, 1, -1, 2, -2].filter((o) => Math.abs(o) <= n).map((o) => kl + o)
+      for (const k of ks) {
+        if (k < link.path.firstSection) continue
+        linked.add(k)
+        if (budget > 0 && !link.path.sections.has(k)) {
+          this.build(link.path, k)
+          budget--
+        }
+      }
+    }
+
+    // Roads you can still drive onto: this one, live side roads, and back along the roads you came by.
+    const kept = new Set<Path>()
+    const visit = (p: Path) => {
+      if (kept.has(p)) return
+      kept.add(p)
+      for (const j of p.junctions) if (j.child && this.live(p, j)) visit(j.child)
+    }
+    visit(path)
+    for (let a = path, depth = 0; a.link && !kept.has(a.link.path); a = a.link.path) {
+      if (depth++ >= DEPTH) {
+        a.link = undefined
+        break
+      }
+      visit(a.link.path)
+    }
+    for (const other of [...this.paths]) if (!kept.has(other)) this.drop(other)
+
+    // Sections of other roads: keep only what's still near the car.
     if (!focus) return
-    for (const other of [...this.paths]) {
-      if (other === path || children.has(other)) continue
-      other.prune((_, section) => {
+    for (const other of this.paths) {
+      if (other === path) continue
+      other.prune((k, section) => {
+        if ((children.has(other) && k < STUB) || (other === link?.path && linked.has(k))) return true
         const ss = section.samples
         return [ss[0], ss[ss.length >> 1], ss[ss.length - 1]].some((p) => Vector3.DistanceSquared(p.pos, focus) < KEEP * KEEP)
       })
-      if (!other.sections.size) this.drop(other)
     }
   }
 
@@ -550,7 +685,7 @@ export class Road {
     const samples: Sample[] = []
     for (let i = start; i <= end; i++) samples.push(path.sample(i))
     // Side roads must exist before scenery is placed, so nothing is put down on them.
-    if (path === this.active) for (const j of path.junctions) if (j.index >= start - 10 && j.index <= end + 10) this.ensureChild(path, j)
+    for (const j of path.junctions) if (j.index >= start - 10 && j.index <= end + 10) this.ensureChild(path, j)
     const ground = samples.map((p) => p.flat ?? p)
     const root = new TransformNode('section' + k, this.scene)
     const section: Section = { index: k, samples: ground, root, rand: rng(path.seed * 7919 + k), road: path, pickups: [] }
@@ -611,7 +746,8 @@ export class Road {
         }
       }
     }
-    if (!this.crazy || section.index === 0) return
+    // (A circuit's last section can be only a few samples long: no power-ups there.)
+    if (!this.crazy || section.index === 0 || samples.length < 12) return
     for (let n = 0; n < 2; n++) {
       const i = 4 + Math.floor(section.rand() * (samples.length - 8))
       const p = samples[i]
@@ -646,8 +782,19 @@ export class Road {
   dispose() {
     for (const path of this.paths) path.prune()
     this.paths = []
+    this.grid.clear()
     this.material.dispose()
   }
+}
+
+/** What Road needs to move a car from one road onto another. */
+interface CarLike {
+  s: number
+  d: number
+  phi: number
+  psi: number
+  position: Vector3
+  forward: Vector3
 }
 
 /** Give each loop sample a ground-level stand-in on the straight line from entry to exit. */

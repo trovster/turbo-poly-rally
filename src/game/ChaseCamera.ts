@@ -10,6 +10,7 @@ export class ChaseCamera {
   private pos: Vector3
   private up = new Vector3(0, 1, 0)
   private dir = new Vector3(0, 0, 1)
+  private shakeAmount = 0
 
   constructor(scene: Scene, car: Car) {
     this.camera = new FreeCamera('chase', Vector3.Zero(), scene)
@@ -18,6 +19,11 @@ export class ChaseCamera {
     this.pos = car.position.subtract(car.forward.scale(DIST)).addInPlace(car.up.scale(HEIGHT))
     this.dir.copyFrom(car.forward)
     this.update(car, 0)
+  }
+
+  /** A jolt (0–1) from a knock; dies away over about half a second. */
+  shake(amount: number) {
+    this.shakeAmount = Math.max(this.shakeAmount, amount)
   }
 
   update(car: Car, dt: number) {
@@ -29,6 +35,11 @@ export class ChaseCamera {
     const target = car.position.subtract(this.dir.scale(DIST + speed * 2.5)).addInPlace(this.up.scale(HEIGHT - speed * 0.4))
     this.pos = dt === 0 ? target : Vector3.Lerp(this.pos, target, ease(10))
     this.camera.position.copyFrom(this.pos)
+    if (this.shakeAmount > 0.01) {
+      const a = this.shakeAmount * 0.35
+      this.camera.position.addInPlaceFromFloats((Math.random() - 0.5) * a, (Math.random() - 0.5) * a, (Math.random() - 0.5) * a)
+      this.shakeAmount *= Math.exp(-7 * dt)
+    }
     this.camera.upVector.copyFrom(this.up)
     this.camera.setTarget(car.position.add(this.up.scale(1.2)).addInPlace(this.dir.scale(4)))
     this.camera.fov += (0.82 + speed * 0.4 + (car.boost > 0 ? 0.14 : 0) - this.camera.fov) * ease(3)

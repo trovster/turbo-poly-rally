@@ -4,6 +4,7 @@ import { City } from '../world/City'
 import { Countryside } from '../world/Countryside'
 import { HALF_WIDTH, Road, type Sample } from '../world/Road'
 import { Car, type Controls } from './Car'
+import { Checkpoints } from './Checkpoints'
 import { ChaseCamera } from './ChaseCamera'
 import type { Input } from './Input'
 import { Race, type RaceHud, type RaceResult } from './Race'
@@ -88,10 +89,12 @@ export class Game {
   sound?: Sound
   race?: Race
   traffic?: Traffic
+  checkpoints?: Checkpoints
   skids?: SkidMarks
   /** fires once when the player crosses the finish line */
   onRaceEnd?: (results: RaceResult[]) => void
   private raceEnded = false
+  private checkpointEnded = false
   onHud?: (hud: Hud) => void
   /** checkpoint mode: a gate was passed and `bonus` seconds were added */
   onCheckpoint?: (bonus: number) => void
@@ -118,7 +121,13 @@ export class Game {
     env.setup(scene)
     const mode = options.mode ?? 'free'
     const circuit = options.circuit ?? (mode === 'race' ? circuitSamples(DEMO) : undefined)
-    this.road = new Road(scene, env, options.seed ?? Math.floor(Math.random() * 1e9), { crazy: options.crazy, circuit })
+    this.road = new Road(scene, env, options.seed ?? Math.floor(Math.random() * 1e9), {
+      crazy: options.crazy,
+      circuit,
+      // Free drive goes anywhere, even back past where you started; checkpoint runs are one long road.
+      behind: mode === 'free',
+      junctions: mode !== 'checkpoint',
+    })
     this.skids = new SkidMarks(scene)
     this.car = new Car(scene, options.vehicle)
     this.car.skids = this.skids
@@ -128,7 +137,14 @@ export class Game {
     }
     if (mode === 'traffic') {
       this.traffic = new Traffic(scene, this.road, this.car)
-      this.traffic.onBump = () => this.sound?.bump()
+    }
+    this.checkpointEnded = false
+    if (mode === 'checkpoint') {
+      this.checkpoints = new Checkpoints(scene, this.road, this.car, env.roadsideLimit)
+      this.checkpoints.onPass = (bonus) => {
+        this.sound?.chime()
+        this.onCheckpoint?.(bonus)
+      }
     }
     this.chase = new ChaseCamera(scene, this.car)
     this.car.update(0, { steer: 0, throttle: 0, brake: 0 }, this.road, env.roadsideLimit)
@@ -146,7 +162,8 @@ export class Game {
     this.sound?.setActive(false)
     this.race?.dispose()
     this.traffic?.dispose()
-    this.race = this.traffic = undefined
+    this.checkpoints?.dispose()
+    this.race = this.traffic = this.checkpoints = undefined
     this.scene?.dispose()
     this.scene = this.road = this.car = this.env = this.chase = undefined
   }
@@ -159,11 +176,12 @@ export class Game {
 
   private controls(): Controls {
     const car = this.car!
-    if (this.race?.frozen) {
+    if (this.race?.frozen || this.checkpoints?.frozen) {
       // Countdown: hold everyone on the grid (braking from a standstill would reverse).
       car.v = 0
       return { steer: 0, throttle: 0, brake: 0 }
     }
+    if (this.checkpoints?.over) return { steer: this.input.steer, throttle: 0, brake: car.v > 0.5 ? 0.6 : 0 }
     if (this.options?.auto || this.raceEnded) {
       // Simple lane-keeping autopilot: aim for the left lane centre (UK roads).
       const steer = Math.max(-1, Math.min(1, -(car.d + 3.2) * 0.25 - car.phi * 2.5))
@@ -215,6 +233,7 @@ export class Game {
   onPickup?: () => void
 
   private stuck = 0
+  private knockCooldown = 0
 
   /** Put the car back in the left lane, facing forward. */
   respawn() {
@@ -225,9 +244,10 @@ export class Game {
     this.stuck = 0
   }
 
-  /** Small children get lost: recover automatically if wrong way round or stuck for a while. */
+  /** Small children get lost: recover automatically if wrong way round or stuck for a while (not in free drive). */
   private recover(dt: number, throttle: number) {
     const car = this.car!
+    if ((this.options?.mode ?? 'free') === 'free' && !this.options?.auto) return false
     const wrongWay = Math.abs(car.phi) > 2 && car.speed > 1
     const stuck = car.speed < 2 && throttle > 0
     this.stuck = wrongWay || stuck || Math.abs(car.phi) > 2 ? this.stuck + dt : 0
@@ -249,7 +269,7 @@ export class Game {
       if (!this.options?.auto) {
         this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike', car.skidding)
       }
-      if (road.branch(car)) this.traffic?.reset()
+      if (road.branch(car) || road.relink(car)) this.traffic?.reset()
       road.update(car.s, car.position)
       env.update(car.position)
       this.collect(dt)
@@ -259,10 +279,23 @@ export class Game {
         this.raceEnded = true
         this.onRaceEnd?.(this.race.results)
       }
+      // Knocks into walls and other vehicles (car.hit is the hardest this frame, in m/s).
+      this.knockCooldown -= dt
+      if (car.hit > 3 && this.knockCooldown <= 0) {
+        this.sound?.bump(car.hit / 20)
+        chase.shake(Math.min(1, car.hit / 15))
+        this.knockCooldown = 0.35
+      }
+      car.hit = 0
       this.skids!.flush()
       chase.update(car, dt)
       if (!race) this.laps(dt)
-      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo, race })
+      const checkpoint = this.checkpoints?.update(dt)
+      if (this.checkpoints?.result && !this.checkpointEnded) {
+        this.checkpointEnded = true
+        this.onCheckpointEnd?.(this.checkpoints.result)
+      }
+      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo, race, checkpoint })
     }
     scene.render()
     this.afterRender?.()

@@ -8,8 +8,6 @@ const PER_LANE = 6
 const AHEAD_MIN = 350 // spawn in the fog...
 const AHEAD_MAX = 560 // ...but within the generated road
 const BEHIND = 120 // gone once this far behind the player
-const PLAYER_LEN = 2.1
-const PLAYER_WID = 1.0
 
 const POOL: [VehicleKind | TrafficKind, string][] = [
   ['hatch', '#ff5a5f'], ['hatch', '#2fd0c8'], ['hatch', '#ffd23f'], ['hatch', '#7a4bff'], ['hatch', '#f4f1ff'], ['hatch', '#3ad15a'],
@@ -36,8 +34,6 @@ interface Vehicle {
 
 /** Everyday traffic on the endless road: kinematic vehicles in both lanes, recycled from a fixed pool. */
 export class Traffic {
-  /** called when the player hits a vehicle (for a sound) */
-  onBump?: () => void
   /** public so junction code can swap in a new road before reset() */
   road: Road
   private player: Car
@@ -144,8 +140,8 @@ export class Traffic {
         leadV = o.v
       }
     }
-    if (Math.abs(p.d - v.d) < v.wid + PLAYER_WID + 0.3) {
-      const g = (p.s - v.s) * v.dir - v.len - PLAYER_LEN
+    if (Math.abs(p.d - v.d) < v.wid + p.extentD + 0.3) {
+      const g = (p.s - v.s) * v.dir - v.len - p.extentS
       if (g > -v.len && g < gap) {
         gap = g
         leadV = Math.max(0, p.v * v.dir)
@@ -164,24 +160,26 @@ export class Traffic {
     const p = this.player
     const ds = p.s - v.s
     const dd = p.d - (v.d + v.shove)
-    const ps = v.len + PLAYER_LEN - Math.abs(ds)
-    const pd = v.wid + PLAYER_WID - Math.abs(dd)
+    const ps = v.len + p.extentS - Math.abs(ds)
+    const pd = v.wid + p.extentD - Math.abs(dd)
     if (ps <= 0 || pd <= 0) return
     const side = dd >= 0 ? 1 : -1
     const vs = v.v * v.dir // vehicle speed along +s
     const endOn = ps < pd
+    const knock = endOn ? Math.abs(p.v - vs) : 3 + Math.abs(p.v * Math.sin(p.psi))
     if (endOn) {
       // Nose to tail (or head on): stay at the bumper (stopped, never shoved backwards) and slide off sideways.
-      p.s = v.s + Math.sign(ds) * (v.len + PLAYER_LEN)
+      p.s = v.s + Math.sign(ds) * (v.len + p.extentS)
       p.v = ds < 0 ? Math.min(p.v, Math.max(vs, 0)) : Math.max(p.v, vs)
       p.d += side * Math.min(pd, 5 * dt)
     } else p.d += side * pd
+    p.refresh(this.road)
     if (this.cooldown > 0) return
     this.cooldown = 0.7
     if (!endOn) p.v *= 0.75
     v.shove -= side * 0.6
     if (endOn) v.v *= v.dir * Math.sign(ds) > 0 ? 0.3 : 1 // hit head on: it stops; hit from behind: it carries on
-    this.onBump?.()
+    p.hit = Math.max(p.hit, knock)
   }
 
   private place(v: Vehicle, dt: number) {
