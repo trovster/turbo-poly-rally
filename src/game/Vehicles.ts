@@ -1,7 +1,7 @@
 import { Color3, Mesh, MeshBuilder, Quaternion, Scene, StandardMaterial, TransformNode, Vector3 } from '@babylonjs/core'
 import { makeProp } from '../world/Environment'
 
-export type VehicleKind = 'sports' | 'pickup' | 'bike'
+export type VehicleKind = 'sports' | 'pickup' | 'bike' | 'f1'
 /** Non-player vehicles for traffic mode. */
 export type TrafficKind = 'hatch' | 'van' | 'bus'
 
@@ -10,6 +10,7 @@ export const VEHICLES: Record<VehicleKind, { name: string; blurb: string; color:
   sports: { name: 'Sports car', blurb: 'Fastest, grippy', color: '#ff4f8b' },
   pickup: { name: 'Pick-up truck', blurb: 'Tough and drifty', color: '#2f5be0' },
   bike: { name: 'Motorbike', blurb: 'Quick and nimble', color: '#ff9a1f' },
+  f1: { name: 'Racing car', blurb: 'Fastest of all, very grippy', color: '#e8343c' },
 }
 
 /**
@@ -551,7 +552,7 @@ export function buildVehicle(scene: Scene, kind: VehicleKind | TrafficKind, pain
   const lights = vehicleLights(scene)
   const model: VehicleModel = { root, body, wheels: [], setBraking: lights.setBraking }
   const panels = parts(scene)
-  const build = { sports, pickup, bike, hatch, van, bus }[kind]
+  const build = { sports, pickup, bike, f1: sports, hatch, van, bus }[kind]
   build(scene, model, panels, lights, paint)
 
   const gloss = new StandardMaterial('paint', scene)

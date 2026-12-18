@@ -14,8 +14,32 @@ import { DEMO, circuitSamples } from '../world/Circuit'
 import type { VehicleKind } from './Vehicles'
 
 export type EnvKind = 'city' | 'countryside'
-/** free = endless drive; race = laps against AI on a circuit; traffic = endless road with other vehicles */
-export type Mode = 'free' | 'race' | 'traffic'
+/**
+ * free = endless drive, any direction; race = laps against AI on a circuit;
+ * traffic = endless road with other vehicles; checkpoint = beat the clock to each gate, each one adds time
+ */
+export type Mode = 'free' | 'race' | 'traffic' | 'checkpoint'
+
+export interface CheckpointHud {
+  /** seconds left on the clock */
+  time: number
+  /** gates passed so far */
+  passed: number
+  /** metres to the next gate */
+  next: number
+  /** 3, 2, 1 before the start, 0 briefly for "GO!", then null */
+  countdown: number | null
+  /** the clock ran out */
+  over: boolean
+}
+
+export interface CheckpointResult {
+  /** metres driven */
+  distance: number
+  checkpoints: number
+  /** seconds survived */
+  time: number
+}
 
 export interface GameOptions {
   env: EnvKind
@@ -46,6 +70,8 @@ export interface Hud {
   bestLap?: number
   /** race mode only */
   race?: RaceHud
+  /** checkpoint mode only */
+  checkpoint?: CheckpointHud
 }
 
 /** Owns the Babylon engine, one scene per race, and the update loop. */
@@ -67,6 +93,12 @@ export class Game {
   onRaceEnd?: (results: RaceResult[]) => void
   private raceEnded = false
   onHud?: (hud: Hud) => void
+  /** checkpoint mode: a gate was passed and `bonus` seconds were added */
+  onCheckpoint?: (bonus: number) => void
+  /** checkpoint mode: fires once when the clock runs out */
+  onCheckpointEnd?: (result: CheckpointResult) => void
+  /** called every frame after the game scene renders (e.g. a menu overlay scene drawn on top) */
+  afterRender?: () => void
 
   constructor(canvas: HTMLCanvasElement, input: Input) {
     this.input = input
@@ -233,5 +265,6 @@ export class Game {
       this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo, race })
     }
     scene.render()
+    this.afterRender?.()
   }
 }

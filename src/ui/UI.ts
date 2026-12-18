@@ -3,7 +3,8 @@ import type { Input } from '../game/Input'
 import type { RaceResult } from '../game/Race'
 import { VEHICLES, type VehicleKind } from '../game/Vehicles'
 import { circuitSamples, type Cell } from '../world/Circuit'
-import { Designer, PRESETS, presetCells, savedTrack } from './Designer'
+import { Designer, savedTrack } from './Designer'
+import { PRESETS, presetCells } from '../world/Tracks'
 
 type State = 'menu' | 'race' | 'paused' | 'design' | 'results'
 
@@ -11,6 +12,7 @@ const MODES: Record<Mode, { name: string; blurb: string; icon: string }> = {
   free: { name: 'Free drive', blurb: 'Endless road', icon: '&#128739;&#65039;' },
   race: { name: 'Race', blurb: 'Laps vs 3 computer racers', icon: '&#127937;' },
   traffic: { name: 'Traffic', blurb: 'Cars, vans &amp; buses', icon: '&#128678;' },
+  checkpoint: { name: 'Checkpoint', blurb: 'Beat the clock', icon: '&#9201;&#65039;' },
 }
 const LAPS = [2, 3, 5]
 const MEDALS = ['&#129351;', '&#129352;', '&#129353;']

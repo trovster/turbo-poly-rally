@@ -26,6 +26,7 @@ export const STATS: Record<VehicleKind, Stats> = {
   sports: { topSpeed: 64, accel: 21, brake: 34, steer: 1.75, grip: 6, lean: 0.05 },
   pickup: { topSpeed: 54, accel: 16, brake: 28, steer: 1.5, grip: 3.5, lean: 0.09 },
   bike: { topSpeed: 59, accel: 23, brake: 32, steer: 2.05, grip: 7, lean: -1 },
+  f1: { topSpeed: 71, accel: 24, brake: 40, steer: 1.85, grip: 8.5, lean: 0.02 },
 }
 
 const REVERSE = 8

@@ -1,5 +1,6 @@
 import type { EnvKind } from '../game/Game'
 import { adjacent, isClosed, isStraight, type Cell } from '../world/Circuit'
+import { PRESETS, presetCells } from '../world/Tracks'
 
 const COLS = 10
 const ROWS = 6
@@ -9,28 +10,6 @@ const STORE = 'endless-racer-track'
 const same = (a: Cell, b: Cell) => a.x === b.x && a.y === b.y
 const key = (c: Cell) => c.x + ',' + c.y
 const dir = (a: Cell, b: Cell) => ({ x: b.x - a.x, y: b.y - a.y })
-
-/** Corner points of a closed rectilinear outline -> every grid cell along it. */
-function poly(pts: [number, number][]): Cell[] {
-  const out: Cell[] = []
-  pts.forEach(([x0, y0], i) => {
-    const [x1, y1] = pts[(i + 1) % pts.length]
-    const dx = Math.sign(x1 - x0)
-    const dy = Math.sign(y1 - y0)
-    for (let x = x0, y = y0; x !== x1 || y !== y1; x += dx, y += dy) out.push({ x, y })
-  })
-  return out
-}
-
-export const PRESETS = [
-  { name: 'Oval', cells: poly([[1, 1], [8, 1], [8, 4], [1, 4]]), loops: ['4,1', '5,4'] },
-  { name: 'Zig-zag', cells: poly([[1, 2], [1, 1], [3, 1], [3, 2], [5, 2], [5, 1], [7, 1], [7, 2], [8, 2], [8, 4], [1, 4]]), loops: ['4,4'] },
-  { name: 'Big L', cells: poly([[1, 0], [3, 0], [3, 3], [8, 3], [8, 5], [1, 5]]), loops: ['5,3', '4,5'] },
-]
-
-/** A preset as race cells (loop-the-loops only in crazy mode). */
-export const presetCells = (i: number, crazy: boolean): Cell[] =>
-  PRESETS[i].cells.map((c) => ({ x: c.x, y: c.y, loop: crazy && PRESETS[i].loops.includes(key(c)) ? true : undefined }))
 
 /** Saved designer track from localStorage, validated; null if nothing usable. */
 function readSaved(): { path: Cell[]; closed: boolean } | null {

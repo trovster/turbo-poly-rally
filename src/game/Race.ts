@@ -33,7 +33,7 @@ export interface RaceOptions {
 
 const NAMES = ['Rocket', 'Blaze', 'Comet', 'Turbo', 'Zippy', 'Dash', 'Flash']
 const PAINTS = ['#2fd0c8', '#ffd23f', '#7a4bff', '#3ad15a', '#ff5a36', '#f4f1ff', '#1fa3ff']
-const KINDS: VehicleKind[] = ['sports', 'pickup', 'bike']
+const KINDS: VehicleKind[] = ['sports', 'f1', 'pickup', 'bike']
 const SKILL = [0.95, 0.9, 0.86, 0.93, 0.88, 0.91, 0.87]
 const COUNTDOWN = 3 // seconds of 3, 2, 1 before GO
 const LINE_MAX = 4.5 // AI lines stay well on the asphalt (half width 7)
