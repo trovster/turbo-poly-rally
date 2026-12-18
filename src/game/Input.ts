@@ -1,4 +1,4 @@
-export type Control = 'left' | 'right' | 'throttle' | 'brake'
+export type Control = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake'
 
 const KEYS: Record<string, Control> = {
   ArrowLeft: 'left',
@@ -9,6 +9,7 @@ const KEYS: Record<string, Control> = {
   KeyW: 'throttle',
   ArrowDown: 'brake',
   KeyS: 'brake',
+  Space: 'handbrake',
 }
 
 /** Keyboard + multi-touch controls. Each control is held while any key or pointer is holding it. */
@@ -28,7 +29,9 @@ export class Input {
     })
     addEventListener('keyup', (e) => {
       const c = KEYS[e.code]
-      if (c) this.release(c, 'key:' + e.code)
+      if (!c) return
+      e.preventDefault() // stops Space "clicking" a focused menu button mid-race
+      this.release(c, 'key:' + e.code)
     })
     addEventListener('blur', () => this.clear())
     document.addEventListener('visibilitychange', () => document.hidden && this.clear())
@@ -79,6 +82,10 @@ export class Input {
 
   get brake() {
     return this.isHeld('brake') ? 1 : 0
+  }
+
+  get handbrake() {
+    return this.isHeld('handbrake') ? 1 : 0
   }
 
   /** Ramp digital steering so taps feel smooth rather than twitchy. */

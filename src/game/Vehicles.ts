@@ -2,6 +2,8 @@ import { Color3, Mesh, MeshBuilder, Quaternion, Scene, StandardMaterial, Transfo
 import { makeProp } from '../world/Environment'
 
 export type VehicleKind = 'sports' | 'pickup' | 'bike'
+/** Non-player vehicles for traffic mode. */
+export type TrafficKind = 'hatch' | 'van' | 'bus'
 
 /** Menu labels; keep in step with STATS in Car.ts. */
 export const VEHICLES: Record<VehicleKind, { name: string; blurb: string; color: string }> = {
@@ -19,6 +21,8 @@ export interface VehicleModel {
   root: TransformNode
   body: TransformNode
   wheels: { node: TransformNode; radius: number; front: boolean }[]
+  /** Brake lights bright while braking, dim otherwise. */
+  setBraking(on: boolean): void
 }
 
 const sides = [-1, 1]
@@ -354,11 +358,12 @@ function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
   for (const s of sides) body.disc(graphite, 0.054, s * 0.267, 1.516, 0.122, -s * Math.PI / 2, 8)
 }
 
-export function buildVehicle(scene: Scene, kind: VehicleKind): VehicleModel {
+/** paint: optional body colour override (opponents, traffic). TODO(codex): traffic kinds, paint, brake lights. */
+export function buildVehicle(scene: Scene, kind: VehicleKind | TrafficKind, _paint?: string): VehicleModel {
   const root = new TransformNode('vehicle', scene)
   const body = new TransformNode('body', scene)
   body.parent = root
-  const model: VehicleModel = { root, body, wheels: [] }
+  const model: VehicleModel = { root, body, wheels: [], setBraking: () => {} }
   const paint = parts(scene)
   const lamps = parts(scene)
   if (kind === 'sports') sports(scene, model, paint, lamps)

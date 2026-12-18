@@ -6,10 +6,16 @@ import { HALF_WIDTH, Road, type Sample } from '../world/Road'
 import { Car, type Controls } from './Car'
 import { ChaseCamera } from './ChaseCamera'
 import type { Input } from './Input'
+import { Race, type RaceHud, type RaceResult } from './Race'
+import { SkidMarks } from './SkidMarks'
 import { Sound } from './Sound'
+import { Traffic } from './Traffic'
+import { DEMO, circuitSamples } from '../world/Circuit'
 import type { VehicleKind } from './Vehicles'
 
 export type EnvKind = 'city' | 'countryside'
+/** free = endless drive; race = laps against AI on a circuit; traffic = endless road with other vehicles */
+export type Mode = 'free' | 'race' | 'traffic'
 
 export interface GameOptions {
   env: EnvKind
@@ -21,6 +27,11 @@ export interface GameOptions {
   crazy?: boolean
   /** a designed closed circuit instead of the endless road */
   circuit?: Sample[]
+  mode?: Mode
+  /** race: 2, 3 or 5 */
+  laps?: number
+  /** race: number of AI opponents (default 3) */
+  opponents?: number
 }
 
 export interface Hud {
@@ -33,6 +44,8 @@ export interface Hud {
   lap?: number
   lapTime?: number
   bestLap?: number
+  /** race mode only */
+  race?: RaceHud
 }
 
 /** Owns the Babylon engine, one scene per race, and the update loop. */
@@ -47,6 +60,12 @@ export class Game {
   options?: GameOptions
   paused = false
   sound?: Sound
+  race?: Race
+  traffic?: Traffic
+  skids?: SkidMarks
+  /** fires once when the player crosses the finish line */
+  onRaceEnd?: (results: RaceResult[]) => void
+  private raceEnded = false
   onHud?: (hud: Hud) => void
 
   constructor(canvas: HTMLCanvasElement, input: Input) {
@@ -65,8 +84,20 @@ export class Game {
     scene.skipPointerMovePicking = true
     const env = options.env === 'city' ? new City() : new Countryside()
     env.setup(scene)
-    this.road = new Road(scene, env, options.seed ?? Math.floor(Math.random() * 1e9), { crazy: options.crazy, circuit: options.circuit })
+    const mode = options.mode ?? 'free'
+    const circuit = options.circuit ?? (mode === 'race' ? circuitSamples(DEMO) : undefined)
+    this.road = new Road(scene, env, options.seed ?? Math.floor(Math.random() * 1e9), { crazy: options.crazy, circuit })
+    this.skids = new SkidMarks(scene)
     this.car = new Car(scene, options.vehicle)
+    this.car.skids = this.skids
+    this.raceEnded = false
+    if (mode === 'race') {
+      this.race = new Race(scene, this.road, this.car, { laps: options.laps ?? 3, opponents: options.opponents ?? 3, limit: env.roadsideLimit, skids: this.skids })
+    }
+    if (mode === 'traffic') {
+      this.traffic = new Traffic(scene, this.road, this.car)
+      this.traffic.onBump = () => this.sound?.bump()
+    }
     this.chase = new ChaseCamera(scene, this.car)
     this.car.update(0, { steer: 0, throttle: 0, brake: 0 }, this.road, env.roadsideLimit)
     this.chase.update(this.car, 0)
@@ -81,6 +112,9 @@ export class Game {
 
   stop() {
     this.sound?.setActive(false)
+    this.race?.dispose()
+    this.traffic?.dispose()
+    this.race = this.traffic = undefined
     this.scene?.dispose()
     this.scene = this.road = this.car = this.env = this.chase = undefined
   }
@@ -93,14 +127,15 @@ export class Game {
 
   private controls(): Controls {
     const car = this.car!
-    if (this.options?.auto) {
+    if (this.options?.auto || this.raceEnded) {
       // Simple lane-keeping autopilot: aim for the left lane centre (UK roads).
       const steer = Math.max(-1, Math.min(1, -(car.d + 3.2) * 0.25 - car.phi * 2.5))
       const bend = Math.max(Math.abs(this.road!.frameAt(car.s + 25).curvature), Math.abs(this.road!.frameAt(car.s + 50).curvature))
       const safe = Math.min(car.topSpeed * 0.8, Math.sqrt(14 / Math.max(bend, 1e-4)))
       return { steer, throttle: car.speed < safe ? 1 : 0, brake: car.speed > safe + 4 ? 1 : 0 }
     }
-    return { steer: this.input.steer, throttle: this.input.throttle, brake: this.input.brake }
+    if (this.race?.frozen) return { steer: 0, throttle: 0, brake: 1 }
+    return { steer: this.input.steer, throttle: this.input.throttle, brake: this.input.brake, handbrake: this.input.handbrake }
   }
 
   private spin = 0
@@ -181,9 +216,16 @@ export class Game {
       road.update(car.s)
       env.update(car.position)
       this.collect(dt)
+      this.traffic?.update(dt)
+      const race = this.race?.update(dt)
+      if (race?.finished && !this.raceEnded && this.race?.results) {
+        this.raceEnded = true
+        this.onRaceEnd?.(this.race.results)
+      }
+      this.skids!.flush()
       chase.update(car, dt)
-      this.laps(dt)
-      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo })
+      if (!race) this.laps(dt)
+      this.onHud?.({ speed: car.speed, distance: car.distance, boosting: car.boost > 0, wrongWay, ...this.lapInfo, race })
     }
     scene.render()
   }

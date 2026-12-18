@@ -1,12 +1,15 @@
 import { Color3, MeshBuilder, Quaternion, Scene, StandardMaterial, Vector3 } from '@babylonjs/core'
 import type { Road } from '../world/Road'
 import { HALF_WIDTH } from '../world/Road'
+import type { SkidMarks } from './SkidMarks'
 import { type VehicleKind, type VehicleModel, buildVehicle } from './Vehicles'
 
 export interface Controls {
   steer: number
   throttle: number
   brake: number
+  /** rear wheels lock: slides and turns tighter, leaves skid marks */
+  handbrake?: number
 }
 
 interface Stats {
@@ -18,11 +21,11 @@ interface Stats {
   lean: number // visual body roll factor
 }
 
-// Tuned by feel: arcade, forgiving, easy to recover.
+// Tuned by feel: arcade, forgiving, easy to recover. (64 m/s ≈ 143 mph)
 export const STATS: Record<VehicleKind, Stats> = {
-  sports: { topSpeed: 52, accel: 15, brake: 30, steer: 1.6, grip: 6, lean: 0.05 },
-  pickup: { topSpeed: 42, accel: 11, brake: 24, steer: 1.35, grip: 3.5, lean: 0.09 },
-  bike: { topSpeed: 47, accel: 17, brake: 28, steer: 1.9, grip: 7, lean: -1 },
+  sports: { topSpeed: 64, accel: 21, brake: 34, steer: 1.75, grip: 6, lean: 0.05 },
+  pickup: { topSpeed: 54, accel: 16, brake: 28, steer: 1.5, grip: 3.5, lean: 0.09 },
+  bike: { topSpeed: 59, accel: 23, brake: 32, steer: 2.05, grip: 7, lean: -1 },
 }
 
 const REVERSE = 8
@@ -52,12 +55,18 @@ export class Car {
   position = new Vector3()
   forward = new Vector3(0, 0, 1)
   up = new Vector3(0, 1, 0)
+  braking = false
+  skidding = false
+  /** shared tyre-mark mesh, if the scene has one */
+  skids?: SkidMarks
   private roll = 0
+  private static ids = 0
+  private id = Car.ids++
 
-  constructor(scene: Scene, kind: VehicleKind) {
+  constructor(scene: Scene, kind: VehicleKind, paint?: string) {
     this.kind = kind
     this.stats = STATS[kind]
-    this.model = buildVehicle(scene, kind)
+    this.model = buildVehicle(scene, kind, paint)
     this.model.root.rotationQuaternion = new Quaternion()
 
     const shadow = MeshBuilder.CreateDisc('carShadow', { radius: kind === 'bike' ? 0.65 : 1.8, tessellation: 16 }, scene)
@@ -95,6 +104,7 @@ export class Car {
     const top = st.topSpeed * (onRoad ? 1 : 0.5) + this.boost
     this.boost = Math.max(0, this.boost - 6 * dt)
     this.steerInput = c.steer
+    const hand = (c.handbrake ?? 0) > 0
 
     // Throttle, brake, reverse and drag.
     if (c.throttle && this.v >= -0.5) {
@@ -108,15 +118,17 @@ export class Car {
       this.v -= Math.sign(this.v) * Math.min(Math.abs(this.v), (onRoad ? 2.5 : 8) * dt)
     }
     if (this.v > top) this.v = Math.max(top, this.v - (onRoad ? 8 : 25) * dt)
+    if (hand) this.v -= Math.sign(this.v) * Math.min(Math.abs(this.v), 12 * dt)
 
     // Steering: none when stationary, a little less at top speed, inverted when reversing.
+    // The handbrake swings the tail out: much more turn, much less grip.
     const speedFactor = clamp(Math.abs(this.v) / 6, 0, 1) * (1 - 0.35 * clamp(this.v / st.topSpeed, 0, 1))
-    const yawRate = c.steer * st.steer * speedFactor * Math.sign(this.v || 1)
+    const yawRate = c.steer * st.steer * speedFactor * Math.sign(this.v || 1) * (hand ? 1.7 : 1)
     this.phi = wrap(this.phi + yawRate * dt)
-    if (c.steer === 0 && onRoad && this.v > 3) this.phi -= this.phi * ASSIST * dt
+    if (c.steer === 0 && onRoad && this.v > 3 && !hand) this.phi -= this.phi * ASSIST * dt
 
     // Sideways grip: travel direction gradually catches up with facing (a gentle drift).
-    const grip = onRoad ? st.grip : st.grip * 0.6
+    const grip = (onRoad ? st.grip : st.grip * 0.6) * (hand ? 0.2 : 1)
     this.psi = wrap(this.psi + wrap(this.phi - this.psi) * (1 - Math.exp(-grip * dt)))
 
     // Move along the road frame.
@@ -138,7 +150,11 @@ export class Car {
         this.phi = Math.cos(this.phi) >= 0 ? 0 : Math.PI
       }
     }
-    const back = road.minS + 8
+    this.braking = (c.brake > 0 && this.v > 0.5) || hand
+    this.skidding = Math.abs(this.v) > 6 && (hand || Math.abs(wrap(this.phi - this.psi)) > 0.14 || (c.brake > 0 && this.v > 18))
+    this.model.setBraking(this.braking)
+
+    const back = road.minS + 1
     if (this.s < back) {
       this.s = back
       this.v = Math.max(0, this.v)
@@ -168,6 +184,13 @@ export class Car {
     for (const w of this.model.wheels) {
       w.node.rotation.x += (this.v / w.radius) * dt
       if (w.front) w.node.rotation.y = this.steerInput * 0.4
+    }
+
+    // Tyre marks from the rear wheels (one track for the bike).
+    if (this.skids) {
+      const rear = this.position.subtract(fwd.scale(this.kind === 'bike' ? 0.8 : 1.35))
+      const offsets = this.kind === 'bike' ? [0] : [-0.82, 0.82]
+      offsets.forEach((o, i) => this.skids!.mark(this.id + ':' + i, rear.add(right.scale(o)), right, f.up, this.skidding))
     }
   }
 }

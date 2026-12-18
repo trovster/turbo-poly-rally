@@ -80,6 +80,21 @@ export class Sound {
     if (on) this.ctx.resume()
   }
 
+  /** Dull thump for a bump into another vehicle. */
+  bump() {
+    const t = this.ctx.currentTime
+    const o = this.ctx.createOscillator()
+    const gain = this.ctx.createGain()
+    o.type = 'sine'
+    o.frequency.setValueAtTime(140, t)
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.25)
+    gain.gain.setValueAtTime(0.4, t)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3)
+    o.connect(gain).connect(this.master)
+    o.start(t)
+    o.stop(t + 0.32)
+  }
+
   /** Bright rising chime for a power-up. */
   chime() {
     const t = this.ctx.currentTime
