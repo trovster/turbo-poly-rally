@@ -25,6 +25,7 @@ if (params.has('env') || params.has('vehicle') || params.has('auto') || params.h
     crazy: params.has('crazy'),
     mode: (params.get('mode') as Mode) ?? undefined,
     laps: Number(params.get('laps')) || undefined,
+    opponents: Number(params.get('opponents')) || undefined,
     circuit: params.has('track') ? circuitSamples(DEMO) : undefined,
   })
 }

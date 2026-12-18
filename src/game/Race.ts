@@ -1,8 +1,8 @@
 import type { Scene } from '@babylonjs/core'
-import type { Road } from '../world/Road'
-import type { Car } from './Car'
+import { HALF_WIDTH, type Road } from '../world/Road'
+import { Car, type Controls } from './Car'
 import type { SkidMarks } from './SkidMarks'
-import type { VehicleKind } from './Vehicles'
+import { VEHICLES, type VehicleKind } from './Vehicles'
 
 export interface RaceHud {
   position: number // 1-based
@@ -31,24 +31,223 @@ export interface RaceOptions {
   skids?: SkidMarks
 }
 
-/** Race against AI opponents on a closed circuit. TODO: opponents, grid, countdown, positions, finish. */
+const NAMES = ['Rocket', 'Blaze', 'Comet', 'Turbo', 'Zippy', 'Dash', 'Flash']
+const PAINTS = ['#2fd0c8', '#ffd23f', '#7a4bff', '#3ad15a', '#ff5a36', '#f4f1ff', '#1fa3ff']
+const KINDS: VehicleKind[] = ['sports', 'pickup', 'bike']
+const SKILL = [0.95, 0.9, 0.86, 0.93, 0.88, 0.91, 0.87]
+const COUNTDOWN = 3 // seconds of 3, 2, 1 before GO
+const LINE_MAX = 4.5 // AI lines stay well on the asphalt (half width 7)
+const AI_EDGE = 6
+const LAT = 36 // AI cornering grip, m/s², scaled by skill
+const NEUTRAL: Controls = { steer: 0, throttle: 0, brake: 0 }
+
+const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x))
+
+interface Racer {
+  car: Car
+  name: string
+  paint: string
+  player: boolean
+  /** grid s, for average-speed estimates */
+  start: number
+  /** race time when crossing the line */
+  finish?: number
+  /** AI: preferred lateral line, skill, wobble phase, current target and how long an overtake holds it */
+  line: number
+  skill: number
+  phase: number
+  target: number
+  passing: number
+}
+
+/** Race against AI opponents on a closed circuit. */
 export class Race {
   results?: RaceResult[]
   private laps: number
+  private road: Road
+  private limit: number
+  private racers: Racer[] = []
+  private player: Racer
+  private clock = 0
 
-  constructor(_scene: Scene, _road: Road, _player: Car, opts: RaceOptions) {
+  constructor(scene: Scene, road: Road, player: Car, opts: RaceOptions) {
     this.laps = opts.laps
+    this.road = road
+    this.limit = opts.limit
+    const n = Math.min(opts.opponents, NAMES.length)
+    // Two-column grid behind the start line; the player starts on the second row.
+    const slot = (k: number) => ({ s: -5 - Math.floor(k / 2) * 8, d: k % 2 ? 3.2 : -3.2 })
+    const mine = Math.min(2, n)
+    for (let k = 0, ai = 0; k <= n; k++) {
+      const { s, d } = slot(k)
+      const isPlayer = k === mine
+      const kind = isPlayer ? player.kind : KINDS[ai % KINDS.length]
+      const paint = isPlayer ? VEHICLES[player.kind].color : PAINTS[ai]
+      const car = isPlayer ? player : new Car(scene, kind, paint)
+      if (!isPlayer) car.skids = opts.skids
+      car.s = s
+      car.d = d
+      car.phi = car.psi = car.v = 0
+      car.update(0, NEUTRAL, road, this.limit)
+      const r: Racer = { car, name: isPlayer ? 'You' : NAMES[ai], paint, player: isPlayer, start: s, line: d, skill: SKILL[ai], phase: ai * 2.1, target: d, passing: 0 }
+      this.racers.push(r)
+      if (!isPlayer) ai++
+    }
+    this.player = this.racers[mine]
   }
 
   /** True during the countdown: the player's car must stay put. */
   get frozen() {
-    return false
+    return this.clock < COUNTDOWN
+  }
+
+  private get goal() {
+    return this.laps * this.road.length
+  }
+
+  /** Signed distance from a to b along a lap, wrapped to ±half a lap (for cars on different laps). */
+  private gap(a: Car, b: Car) {
+    const L = this.road.length
+    return ((((b.s - a.s) % L) + 1.5 * L) % L) - L / 2
   }
 
   /** Call after the player's car has moved. */
-  update(_dt: number): RaceHud {
-    return { position: 1, of: 1, lap: 1, laps: this.laps, countdown: null, finished: false }
+  update(dt: number): RaceHud {
+    this.clock += dt
+    const time = this.clock - COUNTDOWN
+    const p = this.player
+    if (this.frozen) {
+      // Hold the player on the grid (Game brakes, which would otherwise creep backwards).
+      p.car.s = p.start
+      p.car.d = p.line
+      p.car.phi = p.car.psi = p.car.v = 0
+      p.car.update(0, NEUTRAL, this.road, this.limit)
+    } else {
+      for (const r of this.racers) if (!r.player) this.drive(r, dt)
+      this.contacts(dt)
+      for (const r of this.racers) {
+        if (r.finish === undefined && r.car.s >= this.goal) r.finish = time - (r.car.s - this.goal) / Math.max(1, r.car.v)
+      }
+      if (p.finish !== undefined && !this.results) this.results = this.standings(time)
+    }
+
+    const position = this.results
+      ? this.results.findIndex((r) => r.player) + 1
+      : 1 + this.racers.filter((r) => r.car.s > p.car.s).length
+    return {
+      position,
+      of: this.racers.length,
+      lap: clamp(Math.floor(p.car.s / this.road.length) + 1, 1, this.laps),
+      laps: this.laps,
+      countdown: this.clock < COUNTDOWN ? COUNTDOWN - Math.floor(this.clock) : this.clock < COUNTDOWN + 1 ? 0 : null,
+      finished: p.finish !== undefined,
+    }
   }
 
-  dispose() {}
+  /** Everyone's time: actual if they've finished, otherwise estimated from their average speed so far. */
+  private standings(time: number): RaceResult[] {
+    return this.racers
+      .map((r) => {
+        const avg = Math.max(1, (r.car.s - r.start) / Math.max(time, 1))
+        return { name: r.name, kind: r.car.kind, paint: r.paint, player: r.player, time: r.finish ?? time + (this.goal - r.car.s) / avg }
+      })
+      .sort((a, b) => a.time - b.time)
+  }
+
+  private drive(r: Racer, dt: number) {
+    const car = r.car
+    const st = car.stats
+    const road = this.road
+    const step = road.step
+
+    // Nearest car ahead in (roughly) our line.
+    let lead: Car | undefined
+    let leadGap = 30
+    for (const o of this.racers) {
+      if (o === r) continue
+      const g = this.gap(car, o.car)
+      if (g > 0 && g < leadGap && Math.abs(o.car.d - car.d) < 2.6) {
+        lead = o.car
+        leadGap = g
+      }
+    }
+
+    // Lateral target: own line with a slow wander, or a pass line beside a slower car ahead.
+    r.passing -= dt
+    if (r.passing <= 0) r.target = r.line + Math.sin(this.clock * 0.25 + r.phase) * 1.2
+    if (lead && r.passing <= 0 && (car.v > lead.v + 0.5 || leadGap < 10)) {
+      const sides = [lead.d - 3.8, lead.d + 3.8].filter((x) => Math.abs(x) <= LINE_MAX)
+      if (sides.length) r.target = sides.reduce((a, b) => (Math.abs(a - car.d) <= Math.abs(b - car.d) ? a : b))
+      r.passing = 2.5
+    }
+    r.target = clamp(r.target, -LINE_MAX, LINE_MAX)
+
+    // Mild rubber-banding: ease off when well ahead of the player, push a little when behind.
+    const behind = this.player.finish === undefined ? car.s - this.player.car.s : 0
+    const rubber = clamp(1 - (behind - 25) * 0.0025, 0.8, 1.1)
+
+    // Target speed: top speed, capped by every bend we could still brake for. In a bend of curvature k:
+    // v_max = sqrt(a_lat / k), and no faster than the car can turn (k·v ≤ 80% of its yaw rate at v).
+    const lat = LAT * r.skill * rubber * rubber
+    const yaw = 0.8 * st.steer
+    const decel = st.brake * 0.75 // plan to brake a little gentler than the car can
+    let vt = st.topSpeed * r.skill
+    const span = (car.v * car.v) / (2 * decel) + 15
+    for (let a = 0; a <= span; a += 6) {
+      const k = Math.abs(road.sample(Math.floor((car.s + a) / step)).curvature)
+      if (k < 1e-4) continue
+      const vk = Math.min(Math.sqrt(lat / k), yaw / (k + (yaw * 0.35) / st.topSpeed))
+      vt = Math.min(vt, Math.sqrt(vk * vk + 2 * decel * a))
+    }
+    vt = vt * rubber + car.boost
+    if (lead && leadGap < 9 && Math.abs(lead.d - car.d) < 2.2) vt = Math.min(vt, lead.v + 1)
+
+    // Steering, in two steps. The travel direction psi catches up with the facing phi at the car's grip
+    // (psi' = grip·(phi − psi) − turn, where turn is how fast the road bends under us), so pick the facing
+    // that swings psi towards the target line, then yaw towards that facing. Look a little ahead for the
+    // bend so drifty cars (low grip) start turning in time.
+    const k = road.sample(Math.round((car.s + car.v * 0.2) / step)).curvature
+    const sf = clamp(car.v / 6, 0, 1) * (1 - 0.35 * clamp(car.v / st.topSpeed, 0, 1))
+    const yawMax = st.steer * Math.max(sf, 0.05)
+    const turn = (k * car.v * Math.cos(car.psi)) / Math.max(0.3, 1 - k * car.d)
+    const want = clamp((-(car.d - r.target) * 1.2) / Math.max(car.v, 8), -0.3, 0.3)
+    const grip = st.grip * (Math.abs(car.d) <= HALF_WIDTH ? 1 : 0.6)
+    const face = car.psi + (turn + 3 * (want - car.psi)) / grip
+    const steer = clamp((turn + 6 * (face - car.phi)) / yawMax, -1, 1)
+
+    // Brake in one go once started (steady tyre marks rather than dashes).
+    const brake = car.v > vt + (car.braking ? 0 : 2) ? 1 : 0
+    car.update(dt, { steer, throttle: car.v < vt ? 1 : 0, brake }, road, this.limit)
+  }
+
+  /** Cars as boxes in road space: slide apart sideways and swap a little speed, a bump not a wall. */
+  private contacts(dt: number) {
+    const all = this.racers
+    for (let i = 0; i < all.length; i++) {
+      for (let j = i + 1; j < all.length; j++) {
+        const a = all[i].car
+        const b = all[j].car
+        const ds = this.gap(a, b)
+        const dd = b.d - a.d
+        if (Math.abs(ds) >= 4.4 || Math.abs(dd) >= 2) continue
+        const push = Math.min((2 - Math.abs(dd)) / 2, 10 * dt)
+        const side = dd > 0 || (dd === 0 && i % 2) ? 1 : -1
+        a.d -= side * push
+        b.d += side * push
+        // AI cars are never shoved off the asphalt.
+        if (!all[i].player) a.d = clamp(a.d, -AI_EDGE, AI_EDGE)
+        if (!all[j].player) b.d = clamp(b.d, -AI_EDGE, AI_EDGE)
+        const [rear, front] = ds > 0 ? [a, b] : [b, a]
+        const dv = rear.v - front.v
+        if (dv > 0) {
+          rear.v -= dv * 0.4
+          front.v += dv * 0.2
+        }
+      }
+    }
+  }
+
+  dispose() {
+    for (const r of this.racers) if (!r.player) r.car.model.root.dispose()
+  }
 }

@@ -127,6 +127,11 @@ export class Game {
 
   private controls(): Controls {
     const car = this.car!
+    if (this.race?.frozen) {
+      // Countdown: hold everyone on the grid (braking from a standstill would reverse).
+      car.v = 0
+      return { steer: 0, throttle: 0, brake: 0 }
+    }
     if (this.options?.auto || this.raceEnded) {
       // Simple lane-keeping autopilot: aim for the left lane centre (UK roads).
       const steer = Math.max(-1, Math.min(1, -(car.d + 3.2) * 0.25 - car.phi * 2.5))
@@ -134,7 +139,6 @@ export class Game {
       const safe = Math.min(car.topSpeed * 0.8, Math.sqrt(14 / Math.max(bend, 1e-4)))
       return { steer, throttle: car.speed < safe ? 1 : 0, brake: car.speed > safe + 4 ? 1 : 0 }
     }
-    if (this.race?.frozen) return { steer: 0, throttle: 0, brake: 1 }
     return { steer: this.input.steer, throttle: this.input.throttle, brake: this.input.brake, handbrake: this.input.handbrake }
   }
 
