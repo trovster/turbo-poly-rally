@@ -322,9 +322,18 @@ export function buildProps(scene: Scene) {
   for (let k = 0; k < 5; k++) gateParts.push([box(4.2, 0.1, 0.07, 0, 0.15 + k * 0.25), '#c9bda6'])
   const gate = P('gate', gateParts, 0.03)
 
-  const hill = P('hill', [[blob(1, 0, 0, 0, 1, 2), '#7f9c62']], 0.06)
+  // Soft hills on the horizon: one mesh that follows the car, so no road ever reaches them.
+  const ring: [Mesh, string][] = []
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2 + Math.sin(k * 5.3) * 0.15
+    const [rad, w, h] = [330 + (k % 3) * 30, 80 + ((k * 37) % 60), 30 + ((k * 23) % 28)]
+    ring.push([blob(1, Math.sin(a) * rad, -h * 0.2, Math.cos(a) * rad, h, 2, w, w * 0.7), ['#7f9c62', '#89a568', '#728f5c'][k % 3]])
+  }
+  const horizon = P('horizon', ring, 0.06)
+  horizon.isVisible = true
+  horizon.alwaysSelectAsActiveMesh = true
 
-  return { hill, oak, lime, ash, poplar, conifer, bush, shrub, cottageA, cottageB, cottageC, church: churchMesh, windmill, sheep, cow, friesian, bale, pole, bench, postbox, phonebox, gate }
+  return { horizon, oak, lime, ash, poplar, conifer, bush, shrub, cottageA, cottageB, cottageC, church: churchMesh, windmill, sheep, cow, friesian, bale, pole, bench, postbox, phonebox, gate }
 }
 
 export type Props = ReturnType<typeof buildProps>

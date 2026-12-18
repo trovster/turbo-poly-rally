@@ -1,6 +1,6 @@
 import { Color3, Mesh, Scene, Vector3 } from '@babylonjs/core'
 import { type Environment, POSTCARD, createBase, hex, place } from './Environment'
-import { HALF_WIDTH, type Section, type Strips } from './Road'
+import { HALF_WIDTH, type Sample, type Section, type Strips } from './Road'
 import { buildProps, type Props } from './CountrysideProps'
 
 // Lincolnshire farmland and villages at golden hour (after the Laceby postcard):
@@ -67,7 +67,9 @@ function noise(x: number, y: number, s: number) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
 }
 
-type Grid = Vector3[][] // [row][col] world points; rows are every 2 samples
+/** [row][col] world points (rows every 2 samples), with each row's column clamp and, where a neighbouring road takes over, its boundary. */
+type Grid = Vector3[][] & { dmax: number[]; edge: number[] }
+type Seg = [Vector3, Vector3]
 type Prof = [number, number][]
 const HEDGE_PROF: Prof = [[0.6, 0], [0.85, 0.45], [0.75, 0.8], [0.35, 1]]
 const slab = (w: number): Prof => [[w, 0], [w, 1]]
@@ -83,6 +85,9 @@ export class Countryside implements Environment {
   private sec!: Section
   private r!: () => number
   private rows: number[] = []
+  private mine: Seg[] = [] // this road near the section
+  private others: Seg[] = [] // other roads near the section, including side roads about to be built
+  private lim: Record<number, number[]> = {} // per side, per sample: how far out the ground is still ours
 
   setup(scene: Scene) {
     this.ground = createBase(scene, { ...POSTCARD, ground: hex('#86a84c'), hemiGround: hex('#7c6c50') })
@@ -91,6 +96,7 @@ export class Countryside implements Environment {
 
   update(focus: Vector3) {
     if (this.ground) this.ground.position.set(focus.x, -0.08, focus.z)
+    this.props?.horizon.position.set(focus.x, 0, focus.z)
   }
 
   decorate(section: Section, strips: Strips) {
@@ -104,6 +110,7 @@ export class Countryside implements Environment {
     this.rows = []
     for (let i = 0; i < n; i += 2) this.rows.push(i)
     if (this.rows[this.rows.length - 1] !== n - 1) this.rows.push(n - 1)
+    this.neighbours()
 
     const seed = section.road.seed
     const cycle = (section.index + (seed % 7)) % 7
@@ -127,6 +134,7 @@ export class Countryside implements Environment {
         for (const c of [bands[1], bands[2]]) this.fieldHedge(g, side, b0, b1, c)
         this.crossHedge(g, b0)
       }
+      this.boundaryHedge(g, side)
 
       blocks.forEach(([b0, b1], k) => {
         const [s0, s1] = [this.rows[b0], this.rows[b1]]
@@ -185,7 +193,6 @@ export class Countryside implements Environment {
         for (let a = 0; a < 4 + Math.floor(r() * 5); a++) this.tree(this.gp(g, cr + (r() - 0.5) * 4, cc + (r() - 0.5) * 1.2))
       }
 
-      if (r() < 0.8) this.hill(side, 0.2 + r() * 0.6)
       if (village) this.village(g, side, side === churchSide)
       if (side === millSide) this.drop(props.windmill, this.gp(g, R / 2, 8.4), this.yaw(R / 2, side), 1, 9, 0.6)
     }
@@ -227,13 +234,14 @@ export class Countryside implements Environment {
   private extrude(pts: Vector3[], lat: Vector3[], prof: Prof, h0: number, top: number[], color: (k: number) => Color3, skip?: (i: number) => boolean) {
     const K = prof.length - 1
     const ring = (i: number, s: number) => prof.map(([w, f]) => pts[i].add(lat[i].scale(s * w)).addInPlaceFromFloats(0, h0 + f * (top[i] - h0), 0))
+    const dead = (i: number) => i < 0 || i >= pts.length - 1 || !!skip?.(i) || Vector3.DistanceSquared(pts[i], pts[i + 1]) < 0.01
     for (let i = 0; i < pts.length - 1; i++) {
-      if (skip?.(i)) continue
+      if (dead(i)) continue
       const j = i + 1
       const [li, ri, lj, rj] = [ring(i, -1), ring(i, 1), ring(j, -1), ring(j, 1)]
       const fwd = pts[j].subtract(pts[i])
-      const startCap = i === 0 || skip?.(i - 1)
-      const endCap = j === pts.length - 1 || skip?.(j)
+      const startCap = dead(i - 1)
+      const endCap = dead(j)
       for (let k = 0; k < K; k++) {
         const c = color(k)
         this.face(ri[k], rj[k], rj[k + 1], ri[k + 1], c, lat[i])
@@ -245,46 +253,112 @@ export class Countryside implements Environment {
     }
   }
 
+  // ---------- the road network ----------
+
+  /** Collect this road and every other road (or side road about to be built) near the section, as segments. */
+  private neighbours() {
+    const own = this.sec.road
+    const mid = this.sec.samples[this.sec.samples.length >> 1].pos
+    const near = (p: Vector3) => Vector3.DistanceSquared(p, mid) < 260 * 260
+    const segs = (ss: Sample[]) => {
+      const out: Seg[] = []
+      for (let i = 0; i + 1 < ss.length; i++) {
+        const [a, b] = [(ss[i].flat ?? ss[i]).pos, (ss[i + 1].flat ?? ss[i + 1]).pos]
+        if (near(a) || near(b)) out.push([a, b])
+      }
+      return out
+    }
+    this.mine = segs(own.samples)
+    this.others = own.road.paths.filter((p) => p !== own).flatMap((p) => segs(p.samples))
+    // Side roads run straight for their first 150 m, so ones not built yet are rays from the mouth.
+    for (const j of own.junctions) {
+      if (j.child) continue
+      const p = own.sample(j.index)
+      const a = p.pos.add(p.right.scale(j.side * HALF_WIDTH))
+      if (near(a)) this.others.push([a, a.add(p.right.scale(j.side * 160))])
+    }
+    for (const side of [-1, 1]) this.lim[side] = this.sec.samples.map((p) => this.ownLimit(p, side))
+  }
+
+  /** Distance from (x, z) to the nearest of some road segments. */
+  private dist(segs: Seg[], x: number, z: number) {
+    let m = Infinity
+    for (const [a, b] of segs) {
+      const abx = b.x - a.x
+      const abz = b.z - a.z
+      const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz || 1)))
+      const dx = a.x + abx * t - x
+      const dz = a.z + abz * t - z
+      m = Math.min(m, dx * dx + dz * dz)
+    }
+    return Math.sqrt(m)
+  }
+
+  private otherDist(p: Vector3) {
+    return this.dist(this.others, p.x, p.z)
+  }
+
+  /** How far out from this sample the ground is closer to this road than any other (neighbouring roads' fields meet on the bisector). */
+  private ownLimit(p: Sample, side: number) {
+    if (!this.others.length) return Infinity
+    const lead = (d: number) => this.dist(this.others, p.pos.x + p.right.x * side * d, p.pos.z + p.right.z * side * d) - d
+    let lo = 0
+    for (const d of [4, 7, 9.5, ...COLS]) {
+      if (lead(d) >= 0) {
+        lo = d
+        continue
+      }
+      let hi = d
+      for (let k = 0; k < 8; k++) {
+        const m = (lo + hi) / 2
+        if (lead(m) >= 0) lo = m
+        else hi = m
+      }
+      return lo
+    }
+    return Infinity
+  }
+
   // ---------- terrain ----------
 
   /** Ground height: flat near any road, rising into gentle hills further out (world-space, so sections agree). */
   private height(x: number, z: number) {
-    let m = Infinity
-    for (const p of this.sec.road.samples) {
-      const dx = p.pos.x - x
-      const dz = p.pos.z - z
-      const q = dx * dx + dz * dz
-      if (q < m) m = q
-    }
-    const ramp = smooth(24, 85, Math.sqrt(m))
-    if (ramp === 0) return -0.05
-    const s = this.sec.road.seed % 1000
-    return -0.05 + ramp * (15 * noise(x / 150, z / 150, s) + 6 * noise(x / 60 + 3.7, z / 60 - 8.1, s + 1))
+    const ramp = smooth(24, 85, Math.min(this.dist(this.mine, x, z), this.dist(this.others, x, z)))
+    if (ramp === 0) return -0.06
+    const s = this.sec.road.road.seed % 1000
+    return -0.06 + ramp * (15 * noise(x / 150, z / 150, s) + 6 * noise(x / 60 + 3.7, z / 60 - 8.1, s + 1))
   }
 
   /** Terrain points for one side; columns are pulled in on the inside of tight bends so they never fold. */
   private grid(side: 1 | -1): Grid {
     const { samples, road, index } = this.sec
-    const lift = (index % 4) * 0.02 // keeps overlapping sections (tight bends, circuits) from z-fighting
-    return this.rows.map((i) => {
+    const lift = (index % 4) * 0.004 // keeps overlapping sections (tight bends, circuits) from z-fighting; stays under any road
+    const dmax: number[] = []
+    const edge: number[] = []
+    const g = this.rows.map((i) => {
       const p = samples[i]
       let kIn = 0
       for (let j = -6; j <= 6; j++) kIn = Math.max(kIn, road.sample(index * PER + i + j).curvature * side)
-      const dMax = kIn > 0 ? Math.max(COLS[1], 0.7 / kIn) : Infinity
+      const bend = kIn > 0 ? Math.max(COLS[1], 0.7 / kIn) : Infinity
+      const own = this.lim[side][i]
+      dmax.push(Math.min(bend, own))
+      edge.push(own < bend && own > EDGE + 2 && own < COLS[LAST] ? own : NaN)
       return COLS.map((d) => {
-        const q = p.pos.add(p.right.scale(side * Math.min(d, dMax)))
+        const q = p.pos.add(p.right.scale(side * Math.min(d, dmax[dmax.length - 1])))
         q.y += this.height(q.x, q.z) + lift
         return q
       })
     })
+    return Object.assign(g, { dmax, edge })
   }
 
-  /** Bilinear point on the grid at fractional row / column. */
-  private gp(g: Grid, rf: number, cf: number): Vector3 {
+  /** Bilinear point on the grid at fractional row / column; undefined where that ground belongs to another road. */
+  private gp(g: Grid, rf: number, cf: number): Vector3 | undefined {
     const r0 = Math.max(0, Math.min(Math.floor(rf), g.length - 2))
     const c0 = Math.max(0, Math.min(Math.floor(cf), LAST - 1))
     const u = Math.min(1, Math.max(0, rf - r0))
     const v = Math.min(1, Math.max(0, cf - c0))
+    if (COLS[c0] + (COLS[c0 + 1] - COLS[c0]) * v > Math.min(g.dmax[r0], g.dmax[r0 + 1]) - 1.5) return undefined
     const a = Vector3.Lerp(g[r0][c0], g[r0][c0 + 1], v)
     const b = Vector3.Lerp(g[r0 + 1][c0], g[r0 + 1][c0 + 1], v)
     return Vector3.Lerp(a, b, u)
@@ -297,9 +371,11 @@ export class Countryside implements Environment {
   }
 
   private terrain(g: Grid, blocks: [number, number][], bands: number[], fields: Field[][]) {
+    const dmax = g.dmax
     blocks.forEach(([b0, b1], k) => {
       for (let rr = b0; rr < b1; rr++) {
         for (let c = 0; c < LAST; c++) {
+          if (COLS[c] >= dmax[rr] && COLS[c] >= dmax[rr + 1]) break // handed over to a neighbouring road
           const band = bands.findIndex((b) => b > c) - 1
           const f = fields[k][band]
           const base = rr % 2 ? f.c.scale(1 - f.stripe) : f.c
@@ -332,14 +408,39 @@ export class Countryside implements Environment {
       pts.push(g[rr][c].add(lat[lat.length - 1].scale((this.r() - 0.5) * 0.8)))
     }
     const gap = this.r() < 0.4 ? Math.floor(this.r() * (pts.length - 1)) : -1
-    this.extrude(pts, lat, HEDGE_PROF, -0.5, this.hedgeTops(pts.length, 1.5), this.hedgeColor, this.offRoad(pts, (i) => i === gap))
+    const dmax = g.dmax
+    const cut = (i: number) => i === gap || COLS[c] > dmax[b0 + i] || COLS[c] > dmax[b0 + i + 1]
+    this.extrude(pts, lat, HEDGE_PROF, -0.5, this.hedgeTops(pts.length, 1.5), this.hedgeColor, this.offRoad(pts, cut))
   }
 
-  /** Skip hedge segments that would cross another stretch of road (tight bends, circuits). */
+  /** Skip hedge segments that would cross another road or stand on its verge (junctions, tight bends, circuits). */
   private offRoad(pts: Vector3[], skip: (i: number) => boolean = () => false) {
     const road = this.sec.road
-    const blocked = pts.map((p) => !road.isClear(p.x, p.z, 1, 1))
+    const blocked = pts.map((p) => !road.isClear(p.x, p.z, 1, 1) || this.otherDist(p) < EDGE)
     return (i: number) => skip(i) || blocked[i] || blocked[i + 1]
+  }
+
+  /** Hedgerow just inside where a neighbouring road's fields take over (they meet on a diagonal at junctions). */
+  private boundaryHedge(g: Grid, side: number) {
+    let pts: Vector3[] = []
+    const flush = () => {
+      if (pts.length > 1) {
+        const lat = pts.map((_, i) => {
+          const dir = pts[Math.min(i + 1, pts.length - 1)].subtract(pts[Math.max(i - 1, 0)])
+          return new Vector3(dir.z, 0, -dir.x).normalize()
+        })
+        this.extrude(pts, lat, HEDGE_PROF, -0.5, this.hedgeTops(pts.length, 1.5), this.hedgeColor, this.offRoad(pts))
+      }
+      pts = []
+    }
+    g.edge.forEach((e, rr) => {
+      if (Number.isNaN(e)) return flush()
+      const p = this.sec.samples[this.rows[rr]]
+      const q = p.pos.add(p.right.scale(side * (e - 1)))
+      q.y += this.height(q.x, q.z)
+      pts.push(q)
+    })
+    flush()
   }
 
   /** Hedgerow running away from the road along a terrain row. */
@@ -352,11 +453,15 @@ export class Countryside implements Environment {
   // ---------- roadside ----------
 
   private verge(side: 1 | -1, village: boolean) {
-    // Bands with per-segment colour jitter, for a faceted, mown look.
+    // Bands with per-segment colour jitter, for a faceted, mown look. Each edge stops where the ground
+    // becomes a neighbouring road's, so verges open into a side road's mouth and meet its verges on a mitre.
+    const lim = this.lim[side]
     const band = (d0: number, d1: number, h: number, c: Color3, a: number) => {
       for (let i = 0; i < this.sec.samples.length - 1; i++) {
+        const [e0, e1] = [Math.max(d0, Math.min(d1, lim[i])), Math.max(d0, Math.min(d1, lim[i + 1]))]
+        if (e0 === d0 && e1 === d0) continue
         const st = this.st
-        st.quad(st.point(i, side * d0, h), st.point(i + 1, side * d0, h), st.point(i + 1, side * d1, h), st.point(i, side * d1, h), UP, this.jit(c, a))
+        st.quad(st.point(i, side * d0, h), st.point(i + 1, side * d0, h), st.point(i + 1, side * e1, h), st.point(i, side * e0, h), UP, this.jit(c, a))
       }
     }
     if (village) {
@@ -377,6 +482,7 @@ export class Countryside implements Environment {
       const kind = k < 18 ? 'parsley' : k < 60 ? 'flower' : 'tuft'
       const near = village ? HALF_WIDTH + 2.8 : HALF_WIDTH + 0.9
       const d = kind === 'parsley' ? EDGE - 0.2 - r() * 0.5 : near + r() * (EDGE - near - 0.3)
+      if (d > Math.min(lim[i], lim[i + 1]) - 0.3) continue
       const base = Vector3.Lerp(p.pos, samples[i + 1].pos, r()).addInPlace(p.right.scale(side * d))
       const at = (w: number, h: number) => base.add(p.right.scale(w)).addInPlaceFromFloats(0, h, 0)
       if (kind === 'tuft') {
@@ -459,7 +565,7 @@ export class Countryside implements Environment {
       const p = road.sample(gi)
       const q = p.flat ?? p
       const at = q.pos.add(q.right.scale(d))
-      return { at, right: q.right, ok: road.isClear(at.x, at.z, 0.5, 1) }
+      return { at, right: q.right, ok: road.isClear(at.x, at.z, 0.5, 1) && this.otherDist(at) > EDGE + 1 }
     }
     for (let i = 0; i < samples.length - 1; i++) {
       const gi = index * PER + i
@@ -481,33 +587,21 @@ export class Countryside implements Environment {
   // ---------- props ----------
 
   /** Place a prop on the ground at p if it is clear of every road. */
-  private drop(src: Mesh, p: Vector3, yaw: number, scale: number, radius: number, sink = 0.08) {
-    if (!this.sec.road.isClear(p.x, p.z, radius)) return
+  private drop(src: Mesh, p: Vector3 | undefined, yaw: number, scale: number, radius: number, sink = 0.08) {
+    if (!p || !this.sec.road.isClear(p.x, p.z, radius) || this.otherDist(p) < EDGE + radius * 0.6) return
     place(src, this.sec.root, p.add(new Vector3(0, -sink, 0)), yaw, scale)
   }
 
-  private tree(p: Vector3, kind?: 'oak') {
+  private tree(p: Vector3 | undefined, kind?: 'oak') {
     const props = this.props!
     const r = this.r()
     const src = kind || r < 0.38 ? props.oak : r < 0.62 ? props.lime : r < 0.8 ? props.ash : r < 0.9 ? props.poplar : props.conifer
     this.drop(src, p, this.r() * 6.28, 0.8 + this.r() * 0.45, 3, 0.3)
   }
 
-  /** A big soft hill well beyond the fields, layering the horizon. */
-  private hill(side: number, t: number) {
-    const r = this.r
-    const p = this.sec.samples[Math.floor(t * (this.sec.samples.length - 1))]
-    const [w, h] = [70 + r() * 70, 28 + r() * 30]
-    const at = p.pos.add(p.right.scale(side * (230 + r() * 120)))
-    if (!this.sec.road.isClear(at.x, at.z, w * 1.2, 20)) return
-    at.y = -h * 0.2
-    const inst = place(this.props!.hill, this.sec.root, at, r() * 6.28)
-    inst.scaling.set(w, h, w * (0.6 + r() * 0.5))
-    inst.freezeWorldMatrix()
-  }
-
   /** Place facing the road. */
   private putAt(src: Mesh, p: Vector3, right: Vector3, side: number, scale = 1) {
+    if (this.otherDist(p) < EDGE + 1) return // would stand on a side road's verge
     place(src, this.sec.root, p, Math.atan2(-side * right.x, -side * right.z), scale)
   }
 
