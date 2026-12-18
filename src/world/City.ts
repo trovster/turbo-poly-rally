@@ -1,6 +1,6 @@
 import { Color3, Mesh, MeshBuilder, Quaternion, Scene, StandardMaterial, Vector3, VertexBuffer } from '@babylonjs/core'
 import { type Environment, POSTCARD, SUN_DIR, box, createBase, hex, makeProp, place } from './Environment'
-import { HALF_WIDTH, PER_SECTION, STEP, rng, type Section, type Strips } from './Road'
+import { HALF_WIDTH, PER_SECTION, STEP, type Path, rng, type Section, type Strips } from './Road'
 
 /*
  * Grimsby & Cleethorpes: runs of three sections switch between
@@ -535,6 +535,7 @@ function buildProps(scene: Scene) {
 type Props = ReturnType<typeof buildProps>
 /** A row entry: source, nominal width, optional glow twin. */
 type Kind = [Mesh, number, Mesh?]
+type Run = { zone: Zone; sea: 1 | -1; dock: number }
 
 // ---------- the environment ----------
 
@@ -545,8 +546,8 @@ export class City implements Environment {
   roadsideLimit = HALF_WIDTH + 1
   ground?: Mesh
   p?: Props
-  private runs: { zone: Zone; sea: 1 | -1; dock: number }[] = []
-  private seed = NaN
+  /** zone runs per road (keyed by seed; side roads start in town) */
+  private runs = new Map<string, Run[]>()
   // per-decorate state
   private sec!: Section
   private st!: Strips
@@ -554,6 +555,10 @@ export class City implements Environment {
   private r: () => number = Math.random
   /** sample index of this section's zebra crossing, or -1 */
   private cross = -1
+  /** other roads' centre-line points near this section; `need` = how far this road's buildings keep from them */
+  private others: { x: number; z: number; need: number }[] = []
+  /** per side (index 0 = left), per sample: lateral distance at which another road becomes the nearer one */
+  private vor: number[][] = [[], []]
 
   setup(scene: Scene) {
     this.ground = createBase(scene, { ...POSTCARD, ground: hex('#3d8199'), hemiGround: hex('#7a6276') })
@@ -565,22 +570,72 @@ export class City implements Environment {
     this.ground?.position.set(focus.x, BED, focus.z)
   }
 
-  /** Zone for a run of BLOCK sections (never the same twice running); the first run is the seafront with the sea on the sunny side. */
-  private zoneOf(section: Section) {
-    if (section.road.seed !== this.seed) {
-      this.seed = section.road.seed
-      this.runs = []
-    }
-    const b = Math.floor(section.index / BLOCK)
-    while (this.runs.length <= b) {
-      const k = this.runs.length
-      const r = rng(Math.imul(this.seed, 2654435761) ^ Math.imul(k + 1, 40503))
+  /**
+   * Zone for section `index` of a road: runs of BLOCK sections, never the same twice running.
+   * The main road opens on the seafront with the sea on the sunny side; side roads open in town.
+   */
+  private zoneAt(path: Path, index: number): Run {
+    const key = `${path.seed}:${path.branch}`
+    const runs = this.runs.get(key) ?? []
+    this.runs.set(key, runs)
+    const b = Math.floor(Math.max(0, index) / BLOCK)
+    while (runs.length <= b) {
+      const k = runs.length
+      const r = rng(Math.imul(path.seed, 2654435761) ^ Math.imul(k + 1, 40503))
       r()
-      const options: Zone[] = (['town', 'prom', 'docks'] as Zone[]).filter((z) => z !== this.runs[k - 1]?.zone)
-      const zone: Zone = k === 0 ? 'prom' : options[Math.floor(r() * options.length)]
-      this.runs.push({ zone, sea: k === 0 || r() < 0.5 ? -1 : 1, dock: 40 + Math.floor(r() * 14) })
+      const options: Zone[] = (['town', 'prom', 'docks'] as Zone[]).filter((z) => z !== runs[k - 1]?.zone)
+      const zone: Zone = k === 0 ? (path.branch ? 'town' : 'prom') : options[Math.floor(r() * options.length)]
+      runs.push({ zone, sea: k === 0 || r() < 0.5 ? -1 : 1, dock: 40 + Math.floor(r() * 14) })
     }
-    return this.runs[b]
+    return runs[b]
+  }
+
+  /** Side streets only lead inland: never towards the sea or dock water (checked ±60 m around the mouth). */
+  allowJunction(path: Path, index: number, side: -1 | 1) {
+    return [-20, 0, 20].every((k) => {
+      const run = this.zoneAt(path, Math.floor((index + k) / PER_SECTION))
+      return run.zone === 'town' || run.sea !== side
+    })
+  }
+
+  /**
+   * Other roads near this section. Each slab point belongs to its nearest road: along a sample's sideways ray,
+   * a point q of another road takes over beyond |q - o|² / (2 (q - o)·ray) (the perpendicular bisector).
+   */
+  private neighbours(section: Section) {
+    const path = section.road
+    const paths = path.road.paths
+    const mine = paths.indexOf(path)
+    const mid = section.samples[section.samples.length >> 1].pos
+    this.others = []
+    paths.forEach((other, k) => {
+      if (other === path) return
+      for (const q of other.samples) {
+        if ((q.pos.x - mid.x) ** 2 + (q.pos.z - mid.z) ** 2 < 420 * 420) this.others.push({ x: q.pos.x, z: q.pos.z, need: k < mine ? 26 : 16 })
+      }
+    })
+    this.vor = [-1, 1].map((side) =>
+      section.samples.map((s) => {
+        let v = Infinity
+        for (const q of this.others) {
+          const dx = q.x - s.pos.x
+          const dz = q.z - s.pos.z
+          const a = side * (s.right.x * dx + s.right.z * dz)
+          if (a > 0) v = Math.min(v, (dx * dx + dz * dz) / (2 * a))
+        }
+        return v
+      }),
+    )
+  }
+
+  /** Lateral reach of this road at sample i on `side` before another road's ground starts. */
+  private own(side: number, i: number) {
+    return this.vor[side < 0 ? 0 : 1][i]
+  }
+
+  /** True if world point q keeps each other road's required distance (older roads keep their corners), or `min` from all. */
+  private apart(q: Vector3, min?: number) {
+    return this.others.every((o) => (o.x - q.x) ** 2 + (o.z - q.z) ** 2 >= (min ?? o.need) ** 2)
   }
 
   decorate(section: Section, strips: Strips) {
@@ -593,9 +648,11 @@ export class City implements Environment {
     const road = section.road
     const isLoop = (i: number) => road.sample(section.index * PER_SECTION + i).feature === 'loop'
     this.mask = Array.from({ length: n + 1 }, (_, i) => [-4, -2, 0, 2, 4].some((k) => isLoop(i + k)))
-    const run = this.zoneOf(section)
+    this.neighbours(section)
+    const run = this.zoneAt(road, section.index)
     const zone = this.mask.some(Boolean) ? 'town' : run.zone
     this.cross = zone === 'town' && n > 20 && !this.mask.some(Boolean) && this.r() < 0.5 ? 8 + Math.floor(this.r() * (n - 16)) : -1
+    if (section.samples.some((s, i) => s.junction && Math.abs(i - this.cross) < 8)) this.cross = -1
     if (this.cross >= 0) this.zebra(this.cross)
     for (const side of [-1, 1] as const) {
       this.slab(side, 7, 7.3, 0.16, KERB, KERB_SIDE)
@@ -610,7 +667,7 @@ export class City implements Environment {
   private town(side: number) {
     const p = this.p!
     this.slab(side, 7.3, 16.4, PAVE, TOWN, KERB_SIDE, 1.6, 16.2)
-    this.slab(side, 16.4, 100, 0, LAND, STONE)
+    this.slab(side, 7, 100, -0.02, LAND, STONE)
     this.yellowLines(side)
     this.railing(side, GREEN, true)
     this.furniture(side, true)
@@ -623,7 +680,7 @@ export class City implements Environment {
   private seafront(side: number) {
     const p = this.p!
     this.slab(side, 7.3, 17.6, PAVE, PROM, KERB_SIDE, 1.7, 17.4)
-    this.slab(side, 17.6, 100, 0, LAND, STONE)
+    this.slab(side, 7, 100, -0.02, LAND, STONE)
     this.yellowLines(side)
     this.railing(side, GREEN, true)
     this.furniture(side, false)
@@ -679,7 +736,7 @@ export class City implements Environment {
   private yard(side: number) {
     const p = this.p!
     this.slab(side, 7.3, 14.2, PAVE, SETTS, KERB_SIDE, 1.4, 14)
-    this.slab(side, 14.2, 100, 0, LAND, STONE)
+    this.slab(side, 7, 100, -0.02, LAND, STONE)
     this.railing(side, IRON, false)
     this.lamps(side)
     this.row(side, 14, [[p.warehouse, 32], [p.terraceA, 16.5]], [0.8, 0.2])
@@ -713,7 +770,8 @@ export class City implements Environment {
       prev = t
     }
     // carry the string on to the next section's first lamp while the zone continues
-    if (festoon && prev >= 0 && (index + 1) % BLOCK !== 0) hang(at(prev), at(prev + 8))
+    const next = at(prev + 8)
+    if (festoon && prev >= 0 && (index + 1) % BLOCK !== 0 && road.isClear(next.x, next.z, 0, LAMP - HALF_WIDTH - 0.6)) hang(at(prev), next)
   }
 
   /** Lamps plus benches, bins and (in town) the odd red phone box. */
@@ -784,9 +842,33 @@ export class City implements Environment {
     return { L: cum[cum.length - 1], tAt }
   }
 
-  /** Continuous frontage: blocks stretched slightly so they tile the section exactly (no seams between sections). */
+  /**
+   * Continuous frontage: blocks stretched slightly so they tile the section exactly (no seams between sections).
+   * Near side streets the row is split where it would crowd the other road: the older road's corner building
+   * stops at the side street's building line, and the side street's row starts behind it.
+   */
   private row(side: number, d: number, kinds: Kind[], weights: number[], h = 0) {
     const { L, tAt } = this.along(side, d)
+    if (!this.others.length) return this.fill(side, d, kinds, weights, h, tAt, 0, L)
+    const at = (u: number) => {
+      const f = this.frame(tAt(u))
+      return f.pos.add(f.right.scale(side * d))
+    }
+    let start = -1
+    for (let k = 0, end = Math.ceil(L); k <= end; k++) {
+      const u = Math.min(k, L)
+      const ok = this.apart(at(u))
+      if (ok && start < 0) start = u
+      if (start >= 0 && (!ok || k === end)) {
+        const stop = ok ? u : u - 1
+        if (stop - start > 11) this.fill(side, d, kinds, weights, h, tAt, start, stop)
+        start = -1
+      }
+    }
+  }
+
+  private fill(side: number, d: number, kinds: Kind[], weights: number[], h: number, tAt: (u: number) => number, from: number, to: number) {
+    const L = to - from
     const list: Kind[] = []
     let sum = 0
     while (sum < L - 5) {
@@ -794,8 +876,9 @@ export class City implements Environment {
       list.push(k)
       sum += k[1]
     }
+    if (L / sum < 0.8 && list.length > 1) sum -= list.pop()![1]
     const scale = L / sum
-    let u = 0
+    let u = from
     for (const [src, w, glow] of list) {
       const ww = w * scale
       const t0 = tAt(u)
@@ -812,7 +895,10 @@ export class City implements Environment {
     for (let u = this.r() * 12; u < L; ) {
       const [src, w] = this.pick(kinds, weights)
       if (u + w > L) break
-      this.put(src, tAt(u + w / 2), side, d + this.r() * 6, { margin: 6 })
+      const t = tAt(u + w / 2)
+      const dd = d + this.r() * 6
+      const f = this.frame(t)
+      if (this.apart(f.pos.add(f.right.scale(side * dd)), 26 + w / 2)) this.put(src, t, side, dd, { margin: 6 })
       u += w + 4 + this.r() * 14
     }
   }
@@ -834,10 +920,13 @@ export class City implements Environment {
     const n = st.samples.length - 1
     const sun = new Vector3(-SUN_DIR.x, 0, -SUN_DIR.z).normalize()
     const hs = (i: number) => (mask[i] ? Math.min(h, -0.05) : h)
-    const far = (i: number) => Math.max(Math.min(d1, d0 + 1), this.limit(side, i, d1))
+    // stop where a bend would fold the band, or where another road's ground begins (junction corners)
+    const far = (i: number) => Math.max(d0, Math.min(Math.max(Math.min(d1, d0 + 1), this.limit(side, i, d1)), this.own(side, i)))
+    const open = (i: number) => far(i) > d0 + 0.01
     const nb = tile ? Math.max(1, Math.round((d1 - d0) / tile)) : 1
     const P = (i: number, d: number, y: number) => st.point(i, side * d, y)
     for (let i = 0; i < n; i++) {
+      if (!open(i) && !open(i + 1)) continue
       const s = st.samples[i]
       // facades face the road (-side * right); when that faces away from the sun, their shadow reaches this far out
       const reach = front ? Math.max(0, Vector3.Dot(s.right, sun) * side * 18) : 0
@@ -849,21 +938,24 @@ export class City implements Environment {
         st.quad(P(i, a(i), hs(i)), P(i + 1, a(i + 1), hs(i + 1)), P(i + 1, b(i + 1), hs(i + 1)), P(i, b(i), hs(i)), s.up, c)
       }
       for (const [d, f] of [[() => d0, -1], [far, 1]] as const) {
+        if (f < 0 && !(open(i) && open(i + 1))) continue
         const dd = [d(i), d(i + 1)]
         st.quad(P(i, dd[0], BED), P(i + 1, dd[1], BED), P(i + 1, dd[1], hs(i + 1)), P(i, dd[0], hs(i)), s.right.scale(side * f), wallCol)
       }
     }
     for (const [i, f] of [[0, -1], [n, 1]] as const) {
-      st.quad(P(i, d0, BED), P(i, far(i), BED), P(i, far(i), hs(i)), P(i, d0, hs(i)), st.samples[i].tangent.scale(f), wallCol)
+      if (open(i)) st.quad(P(i, d0, BED), P(i, far(i), BED), P(i, far(i), hs(i)), P(i, d0, hs(i)), st.samples[i].tangent.scale(f), wallCol)
     }
   }
 
   /** Sloping band (beach) from (d0, h0) to (d1, h1). */
   private slope(side: number, d0: number, h0: number, d1: number, h1: number, cols: Color3[]) {
     const { st, r } = this
+    const far = (i: number) => Math.max(d0, Math.min(d1, this.own(side, i)))
+    const P = (i: number, d: number) => st.point(i, side * d, h0 + ((h1 - h0) * (d - d0)) / (d1 - d0))
     for (let i = 0; i < st.samples.length - 1; i++) {
       const c = cols[Math.floor(r() * cols.length)]
-      st.quad(st.point(i, side * d0, h0), st.point(i + 1, side * d0, h0), st.point(i + 1, side * d1, h1), st.point(i, side * d1, h1), st.samples[i].up, c)
+      if (far(i) > d0 + 0.01 || far(i + 1) > d0 + 0.01) st.quad(P(i, d0), P(i + 1, d0), P(i + 1, far(i + 1)), P(i, far(i)), st.samples[i].up, c)
     }
   }
 
@@ -873,7 +965,7 @@ export class City implements Environment {
     const n = st.samples.length - 1
     const edges = [d0]
     while (edges[edges.length - 1] < dmax) edges.push(Math.min(dmax, edges[edges.length - 1] * 1.17 + 3))
-    const lim = st.samples.map((_, i) => Math.max(d0 + 2, this.limit(side, i, dmax)))
+    const lim = st.samples.map((_, i) => Math.max(d0, Math.min(Math.max(d0 + 2, this.limit(side, i, dmax)), this.own(side, i))))
     const sun = new Vector3(-SUN_DIR.x, 0, -SUN_DIR.z).normalize()
     const shallow = cols.map((c) => Color3.Lerp(c, SHALLOW, 0.35))
     const pos = st.positions
@@ -919,7 +1011,7 @@ export class City implements Environment {
   private yellowLines(side: number) {
     const { st, mask } = this
     for (let i = 0; i < st.samples.length - 1; i++) {
-      if (mask[i] || i === this.cross) continue
+      if (mask[i] || i === this.cross || Math.min(this.own(side, i), this.own(side, i + 1)) < 7.1) continue
       for (const d of [6.74, 6.86]) {
         st.quad(st.point(i, side * d, 0.031), st.point(i + 1, side * d, 0.031), st.point(i + 1, side * (d + 0.065), 0.031), st.point(i, side * (d + 0.065), 0.031), st.samples[i].up, YELLOW)
       }
@@ -951,6 +1043,7 @@ export class City implements Environment {
     const faceRoad = (i: number) => st.samples[i].right.scale(-side)
     for (let i = 0; i < n; i++) {
       if (mask[i] || mask[i + 1] || (this.cross >= 0 && Math.abs(i - this.cross) <= 1)) continue
+      if (Math.min(this.own(side, i), this.own(side, i + 1)) < RAIL + 0.4) continue
       post(i, PAVE, 1.1, 0.07)
       if (fancy) post(i, 1.1, 1.3, 0.1)
       for (const [h0, h1] of fancy ? [[0.98, 1.05], [0.3, 0.36]] : [[0.98, 1.06], [0.55, 0.62]]) {

@@ -477,8 +477,8 @@ export class Road {
     const yaw = Math.atan2(p.tangent.x, p.tangent.z) + (j.side * Math.PI) / 2
     this.nextSeed = (Math.imul(this.nextSeed ^ (j.index + 1), 2654435761) >>> 0) % 1e9
     const child = new Path(this, this.nextSeed, start, yaw, { crazy: this.crazy, junctions: true, firstJunction: STUB * PER_SECTION * STEP + 150 })
-    child.generate((STUB + 1) * PER_SECTION + 1)
     child.branch = true
+    child.generate((STUB + 1) * PER_SECTION + 1)
     j.child = child
     this.paths.push(child)
   }
