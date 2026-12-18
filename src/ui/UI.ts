@@ -318,6 +318,7 @@ export class UI {
     addEventListener('keydown', (e) => {
       if (this.state !== 'menu' || e.repeat) return
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        if ((e.target as HTMLElement).closest('button')) return // a focused button: let Enter press it
         e.preventDefault()
         this.next()
       } else if (e.code === 'Escape') this.back()
