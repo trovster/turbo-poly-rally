@@ -1,4 +1,4 @@
-import { Color3, Mesh, MeshBuilder, Quaternion, Scene, StandardMaterial, TransformNode, Vector3 } from '@babylonjs/core'
+import { Color3, Constants, Mesh, MeshBuilder, Quaternion, Scene, StandardMaterial, TransformNode, Vector3, VertexData } from '@babylonjs/core'
 import { makeProp } from '../world/Environment'
 
 export type VehicleKind = 'sports' | 'pickup' | 'bike' | 'f1'
@@ -117,7 +117,62 @@ function parts(scene: Scene) {
 
 type Parts = ReturnType<typeof parts>
 
-function vehicleLights(scene: Scene) {
+/** One additive mesh for all the lamps. Vertex alpha fades each fan to a transparent rim. */
+function headlightGlare(scene: Scene, parent: TransformNode, lamps: Point[]) {
+  const positions: number[] = []
+  const colors: number[] = []
+  const indices: number[] = []
+  function vertex(x: number, y: number, z: number, alpha: number) {
+    positions.push(x, y, z)
+    colors.push(1, 1, 1, alpha)
+  }
+
+  for (const [x, y, z] of lamps) {
+    // White-hot centre, warm halo and a narrow horizontal flare.
+    for (const [rx, ry, alpha] of [[0.34, 0.16, 1], [0.93, 0.78, 0.55], [1.35, 0.052, 0.8]]) {
+      const centre = positions.length / 3
+      vertex(x, y, z, alpha)
+      for (let i = 0; i < 10; i++) {
+        const angle = i * Math.PI / 5
+        vertex(x + rx * Math.cos(angle), y + ry * Math.sin(angle), z, 0)
+        indices.push(centre, centre + 1 + i, centre + 1 + (i + 1) % 10)
+      }
+    }
+
+    // Widen and feather the beam over the road so it's visible from the chase camera.
+    for (const [distance, width, alpha] of [[0, 0.18, 0.56], [1, 0.65, 0.42], [3, 1.5, 0.32], [6, 2.3, 0.17], [10, 2.9, 0]]) {
+      const row = positions.length / 3
+      const height = y + (0.14 - y) * distance / 10
+      vertex(x - width, height, z + distance, 0)
+      vertex(x, height, z + distance, alpha)
+      vertex(x + width, height, z + distance, 0)
+      if (distance === 0) continue
+      const centre = row + 1
+      for (const s of sides) {
+        const edge = centre + s
+        indices.push(centre - 3, edge - 3, edge, centre - 3, edge, centre)
+      }
+    }
+  }
+  const data = new VertexData()
+  data.positions = positions
+  data.colors = colors
+  data.indices = indices
+  const mesh = new Mesh('headlightGlare', scene)
+  data.applyToMesh(mesh)
+  mesh.hasVertexAlpha = true
+  mesh.isPickable = false
+  mesh.parent = parent
+  const mat = new StandardMaterial('highBeams', scene)
+  mat.disableLighting = true
+  mat.emissiveColor = new Color3(1, 0.91, 0.58)
+  mat.alphaMode = Constants.ALPHA_ADD
+  mat.backFaceCulling = false
+  mesh.material = mat
+  return mesh
+}
+
+function vehicleLights(scene: Scene, parent: TransformNode) {
   const front = parts(scene)
   const rear = parts(scene)
   const flares = parts(scene)
@@ -128,6 +183,13 @@ function vehicleLights(scene: Scene) {
   brakes.emissiveColor = dim
   let braking = false
   let halo: Mesh
+  const lamps: Point[] = []
+  let glare: Mesh | undefined
+  let flashing = false
+
+  function head(x: number, y: number, z: number) {
+    lamps.push([x, y, z])
+  }
 
   // Coordinates describe the rear face of the lens, including on the tilted bike tail.
   function tail(w: number, h: number, x: number, y: number, z: number, depth = 0, pitch = 0) {
@@ -139,7 +201,7 @@ function vehicleLights(scene: Scene) {
     flares.panel('#e55060', w + 0.065, h + 0.055, x, y, z + 0.002, pitch)
   }
 
-  function merge(parent: TransformNode) {
+  function merge() {
     if (!front.empty) {
       const glow = new StandardMaterial('lamps', scene)
       glow.disableLighting = true
@@ -158,7 +220,15 @@ function vehicleLights(scene: Scene) {
     halo.isVisible = on
   }
 
-  return { front, tail, merge, setBraking }
+  function setHeadlights(flash: boolean) {
+    if (flashing === flash) return
+    flashing = flash
+    // Car and Traffic measure the whole hierarchy at spawn, including invisible meshes.
+    glare ??= headlightGlare(scene, parent, lamps)
+    glare.isVisible = flash
+  }
+
+  return { front, head, tail, merge, setBraking, setHeadlights }
 }
 
 type Lights = ReturnType<typeof vehicleLights>
@@ -268,6 +338,7 @@ function pickup(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, 
     body.cylinder(chrome, 0.235, 0.685, 8, [s * 0.129, 1.19, 1.369], Math.PI / 2)
     body.disc(rubber, 0.088, s * 0.129, 1.19, 1.714, Math.PI, 8)
     lights.front.block(amber, 0.267, 0.134, 0.06, s * 0.7, 0.694, 2.118)
+    lights.head(s * 0.7, 0.694, 2.16)
     lights.tail(0.167, 0.337, s * 0.778, 0.791, -2.096, 0.062)
   }
 }
@@ -338,6 +409,7 @@ function sports(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, 
     body.disc(chrome, 0.104, s * 0.65, 0.295, -2.136, 0, 10)
     body.disc(rubber, 0.077, s * 0.65, 0.295, -2.14, 0, 10)
     lights.front.block('#ffecad', 0.495, 0.056, 0.106, s * 0.535, 0.551, 2.031, 0.49)
+    lights.head(s * 0.535, 0.53, 2.105)
     lights.tail(0.36, 0.033, s * 0.575, 0.685, -2.118)
   }
 }
@@ -454,6 +526,8 @@ function f1(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, pain
   wing(0.995, 2.16, 2.7, 0.084, 0.288)
   wing(0.616, -2.67, -2.23, 0.697, 0.94)
   for (const s of sides) {
+    // Flash-only lamps along the leading edge of the front wing.
+    lights.head(s * 0.68, 0.16, 2.71)
     body.beam(black, 0.051, [s * 0.105, 0.34, -2.23], [s * 0.105, 0.747, -2.403], 0.094)
   }
   body.block(black, 1.04, 0.075, 1.24, 0, 0.168, -1.98, 0.096)
@@ -491,6 +565,7 @@ function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, pa
     [1.028, 0.214, 0.322, 0.673, 0.079])
   body.shell('#303654', [1.012, 0.18, 0.344, 0.66, 0.068], [1.208, 0.13, 0.312, 0.432, 0.043])
   lights.front.block('#fff3ac', 0.261, 0.082, 0.044, 0, 0.898, 0.78, 0.53)
+  lights.head(0, 0.89, 0.83)
   const guard = (x: number, r: number) => Array.from({ length: 6 }, (_, i) => {
     const a = (i - 3) * 0.34
     return new Vector3(x, radius + r * Math.cos(a), axle + r * Math.sin(a))
@@ -582,6 +657,7 @@ function hatch(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, p
     body.panel(black, 0.16, 0.04, s * 0.858, 0.846, -0.08, 0, -s * Math.PI / 2)
     body.disc(black, 0.166, s * 0.522, 0.6, 1.954, Math.PI, 10)
     lights.front.disc('#fff5c4', 0.132, s * 0.522, 0.6, 1.959, Math.PI, 10)
+    lights.head(s * 0.522, 0.6, 1.97)
     lights.tail(0.207, 0.258, s * 0.55, 0.61, -1.96)
   }
   body.panel(black, 0.76, 0.135, 0, 0.45, 1.957, 0, Math.PI)
@@ -608,6 +684,7 @@ function van(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, str
     body.panel(black, 0.19, 0.05, x, 1.225, 0.68, 0, -s * Math.PI / 2)
     body.panel(black, 2.25, 0.1, s * 1.005, 0.47, 0, 0, -s * Math.PI / 2)
     lights.front.panel('#ffedb1', 0.31, 0.164, s * 0.681, 0.812, 2.61, 0, Math.PI)
+    lights.head(s * 0.681, 0.812, 2.62)
     lights.tail(0.145, 0.462, s * 0.775, 0.731, -2.615)
   }
 
@@ -672,6 +749,7 @@ function bus(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, pai
     body.panel(cream, 2.12, 0.105, 0, 2.253, s * 5.006, 0, end)
     body.panel(black, 2.113, 0.142, 0, 0.575, s * 5.006, 0, end)
     lights.front.disc('#fff4bc', 0.119, s * 0.835, 0.846, 5.01, Math.PI, 10)
+    lights.head(s * 0.835, 0.846, 5.02)
     lights.tail(0.186, 0.295, s * 0.893, 0.855, -5.012)
   }
   // Kerbside folding doors on the left, behind the front corner.
@@ -686,8 +764,8 @@ export function buildVehicle(scene: Scene, kind: VehicleKind | TrafficKind, pain
   const root = new TransformNode('vehicle', scene)
   const body = new TransformNode('body', scene)
   body.parent = root
-  const lights = vehicleLights(scene)
-  const model: VehicleModel = { root, body, wheels: [], setBraking: lights.setBraking, setHeadlights: () => {} }
+  const lights = vehicleLights(scene, body)
+  const model: VehicleModel = { root, body, wheels: [], setBraking: lights.setBraking, setHeadlights: lights.setHeadlights }
   const panels = parts(scene)
   const build = { sports, pickup, bike, f1, hatch, van, bus }[kind]
   build(scene, model, panels, lights, paint)
@@ -696,6 +774,6 @@ export function buildVehicle(scene: Scene, kind: VehicleKind | TrafficKind, pain
   gloss.specularColor = new Color3(0.23, 0.23, 0.26)
   gloss.specularPower = 32
   panels.merge(kind, body, gloss)
-  lights.merge(body)
+  lights.merge()
   return model
 }
