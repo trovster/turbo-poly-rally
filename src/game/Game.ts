@@ -213,7 +213,8 @@ export class Game {
       if (!this.options?.auto) {
         this.sound?.update(car.speed / car.topSpeed, controls.throttle, Math.abs(car.d) > HALF_WIDTH + 0.3, car.boost > 0, car.kind === 'bike')
       }
-      road.update(car.s)
+      if (road.branch(car)) this.traffic?.reset()
+      road.update(car.s, car.position)
       env.update(car.position)
       this.collect(dt)
       this.traffic?.update(dt)

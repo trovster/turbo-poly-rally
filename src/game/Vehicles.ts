@@ -32,7 +32,7 @@ const graphite = '#394057'
 const chrome = '#b4c4da'
 const orange = '#ff8615'
 const amber = '#ffcf54'
-const red = '#ff2440'
+const glass = '#263853'
 
 type Point = [x: number, y: number, z: number]
 type Section = [height: number, halfWidth: number, rear: number, front: number, corner: number]
@@ -102,6 +102,7 @@ function parts(scene: Scene) {
 
   function merge(name: string, parent: TransformNode, material?: StandardMaterial) {
     const mesh = makeProp(scene, name, pieces)
+    pieces.length = 0
     mesh.parent = parent
     mesh.isVisible = true
     if (material) mesh.material = material
@@ -112,6 +113,50 @@ function parts(scene: Scene) {
 }
 
 type Parts = ReturnType<typeof parts>
+
+function vehicleLights(scene: Scene) {
+  const front = parts(scene)
+  const rear = parts(scene)
+  const flares = parts(scene)
+  const brakes = new StandardMaterial('brakes', scene)
+  brakes.disableLighting = true
+  const dim = new Color3(0.35, 0.015, 0.03)
+  const bright = new Color3(1, 0.12, 0.18)
+  brakes.emissiveColor = dim
+  let braking = false
+  let halo: Mesh
+
+  // Coordinates describe the rear face of the lens, including on the tilted bike tail.
+  function tail(w: number, h: number, x: number, y: number, z: number, depth = 0, pitch = 0) {
+    if (depth) {
+      rear.block('#ffffff', w, h, depth, x, y - Math.sin(pitch) * depth / 2, z + Math.cos(pitch) * depth / 2, pitch)
+    } else {
+      rear.panel('#ffffff', w, h, x, y, z, pitch)
+    }
+    flares.panel('#e55060', w + 0.065, h + 0.055, x, y, z + 0.002, pitch)
+  }
+
+  function merge(parent: TransformNode) {
+    const glow = new StandardMaterial('lamps', scene)
+    glow.disableLighting = true
+    glow.emissiveColor = Color3.White()
+    front.merge('lights', parent, glow)
+    rear.merge('tailLights', parent, brakes)
+    halo = flares.merge('brakeGlow', parent, brakes)
+    halo.isVisible = false
+  }
+
+  function setBraking(on: boolean) {
+    if (braking === on) return
+    braking = on
+    brakes.emissiveColor = on ? bright : dim
+    halo.isVisible = on
+  }
+
+  return { front, tail, merge, setBraking }
+}
+
+type Lights = ReturnType<typeof vehicleLights>
 
 function wheel(scene: Scene, parent: TransformNode, kind: VehicleKind, x: number, z: number, radius: number, width: number) {
   const node = new TransformNode('wheelPivot', scene)
@@ -158,29 +203,28 @@ function arches(body: Parts, color: string, axle: number, radius: number, should
   }
 }
 
-function pickup(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
-  const blue = VEHICLES.pickup.color
+function pickup(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, paint = VEHICLES.pickup.color) {
   const axle = 1.35
   const radius = 0.44
   for (const s of sides) {
     for (const z of [-axle, axle]) model.wheels.push(wheel(scene, model.root, 'pickup', s * 0.85, z, radius, 0.41))
   }
   body.block(black, 1.29, 0.4, 3.95, 0, 0.53, 0)
-  body.shell(blue, [0.32, 0.86, -0.87, 0.87, 0.08], [0.87, 0.956, -0.88, 0.88, 0.05], [1.04, 0.85, -0.8, 0.85, 0.08])
-  body.shell(blue, [0.89, 0.95, 0.68, 2.03, 0.1], [1.04, 0.85, 0.66, 1.96, 0.1])
+  body.shell(paint, [0.32, 0.86, -0.87, 0.87, 0.08], [0.87, 0.956, -0.88, 0.88, 0.05], [1.04, 0.85, -0.8, 0.85, 0.08])
+  body.shell(paint, [0.89, 0.95, 0.68, 2.03, 0.1], [1.04, 0.85, 0.66, 1.96, 0.1])
   arches(body, black, axle, radius, 1.01)
 
   // A small cab with wraparound amber glass, thick corner posts and a bevelled roof.
   body.shell('#66321d', [1.025, 0.828, -0.72, 0.85, 0.115], [1.535, 0.701, -0.58, 0.48, 0.085])
-  body.shell(blue, [1.51, 0.74, -0.63, 0.53, 0.1], [1.595, 0.67, -0.57, 0.47, 0.09])
+  body.shell(paint, [1.51, 0.74, -0.63, 0.53, 0.1], [1.595, 0.67, -0.57, 0.47, 0.09])
   body.block(black, 1.16, 0.14, 0.15, 0, 1.664, -0.36)
-  for (let i = -2; i <= 2; i++) lights.panel('#ffedb1', 0.15, 0.09, i * 0.222, 1.67, -0.281, 0, Math.PI)
-  lights.panel(red, 0.62, 0.053, 0, 1.663, -0.439)
+  for (let i = -2; i <= 2; i++) lights.front.panel('#ffedb1', 0.15, 0.09, i * 0.222, 1.67, -0.281, 0, Math.PI)
+  lights.tail(0.62, 0.053, 0, 1.663, -0.439)
 
-  // Recessed, ribbed load bed with a deep blue tailgate and black rail caps.
+  // Recessed, ribbed load bed with a painted tailgate and black rail caps.
   body.block(black, 1.6, 0.09, 1.28, 0, 0.765, -1.36)
   for (let i = -2; i <= 2; i++) body.panel(graphite, 0.065, 1.15, i * 0.25, 0.814, -1.38, Math.PI / 2)
-  body.block(blue, 1.84, 0.59, 0.17, 0, 0.747, -1.978)
+  body.block(paint, 1.84, 0.59, 0.17, 0, 0.747, -1.978)
   body.block(black, 1.81, 0.05, 0.17, 0, 1.06, -1.978)
   body.block(black, 0.38, 0.078, 0.035, 0, 0.915, -2.071)
   body.shell(black, [0.275, 0.89, -2.16, -1.88, 0.085], [0.5, 0.98, -2.14, -1.865, 0.09])
@@ -192,9 +236,9 @@ function pickup(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
   for (const y of [0.58, 0.68, 0.78]) body.block(graphite, 0.99, 0.048, 0.052, 0, y, 2.122)
   body.block(graphite, 0.62, 0.11, 0.72, 0, 1.085, 1.32)
   for (const s of sides) {
-    body.beam(blue, 0.124, [s * 0.78, 1.025, 0.796], [s * 0.666, 1.535, 0.43])
-    body.beam(blue, 0.145, [s * 0.78, 1.025, -0.67], [s * 0.66, 1.535, -0.54])
-    body.block(blue, 0.204, 0.325, 1.26, s * 0.827, 0.884, -1.357)
+    body.beam(paint, 0.124, [s * 0.78, 1.025, 0.796], [s * 0.666, 1.535, 0.43])
+    body.beam(paint, 0.145, [s * 0.78, 1.025, -0.67], [s * 0.66, 1.535, -0.54])
+    body.block(paint, 0.204, 0.325, 1.26, s * 0.827, 0.884, -1.357)
     body.block(black, 0.19, 0.05, 1.24, s * 0.827, 1.06, -1.356)
     body.block(black, 0.21, 0.13, 1.59, s * 0.902, 0.327, 0)
     body.panel(orange, 1.05, 0.062, s * 1.011, 0.33, 0, 0, -s * Math.PI / 2)
@@ -210,13 +254,12 @@ function pickup(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
     }
     body.cylinder(chrome, 0.235, 0.685, 8, [s * 0.129, 1.19, 1.369], Math.PI / 2)
     body.disc(rubber, 0.088, s * 0.129, 1.19, 1.714, Math.PI, 8)
-    lights.block(amber, 0.267, 0.134, 0.06, s * 0.7, 0.694, 2.118)
-    lights.block(red, 0.167, 0.337, 0.062, s * 0.778, 0.791, -2.065)
+    lights.front.block(amber, 0.267, 0.134, 0.06, s * 0.7, 0.694, 2.118)
+    lights.tail(0.167, 0.337, s * 0.778, 0.791, -2.096, 0.062)
   }
 }
 
-function sports(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
-  const pink = VEHICLES.sports.color
+function sports(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, paint = VEHICLES.sports.color) {
   const axle = 1.34
   const radius = 0.365
   for (const s of sides) {
@@ -244,9 +287,9 @@ function sports(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
     new Vector3(x - 0.045, base, z), new Vector3(x, shoulder, z), new Vector3(x - 0.18, top, z),
     new Vector3(-x + 0.18, top, z), new Vector3(-x, shoulder, z), new Vector3(-x + 0.045, base, z),
   ])
-  body.ribbon(pink, hull, false, true)
+  body.ribbon(paint, hull, false, true)
   for (const end of [hull[0], hull[hull.length - 1]]) {
-    body.ribbon(pink, [[end[0], end[1], end[2]], [end[5], end[4], end[3]]], end === hull[0])
+    body.ribbon(paint, [[end[0], end[1], end[2]], [end[5], end[4], end[3]]], end === hull[0])
   }
   body.block(black, 1.31, 0.49, 3.43, 0, 0.465, -0.05)
   body.shell(black, [0.17, 0.92, 1.78, 2.18, 0.11], [0.255, 0.944, 1.772, 2.135, 0.13])
@@ -254,7 +297,7 @@ function sports(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
 
   // Dark canopy with long glass slopes, contrasting roof and painted A-pillars.
   body.shell('#26223f', [0.743, 0.786, -1.639, 1.249, 0.21], [1.229, 0.596, -0.723, 0.215, 0.107])
-  body.shell(pink, [1.211, 0.62, -0.769, 0.268, 0.105], [1.269, 0.537, -0.685, 0.169, 0.083])
+  body.shell(paint, [1.211, 0.62, -0.769, 0.268, 0.105], [1.269, 0.537, -0.685, 0.169, 0.083])
   body.panel(black, 0.315, 0.84, 0, 1.273, -0.255, Math.PI / 2)
   for (const section of [sections.slice(0, 4), sections.slice(8)]) {
     body.ribbon(black, [-0.166, 0.166].map((x) => section.map(([z, , , , y]) => new Vector3(x, y + 0.004, z))))
@@ -262,32 +305,31 @@ function sports(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
 
   // Recessed tail panel, diffuser and high-mounted aerofoil.
   body.block(rubber, 1.739, 0.213, 0.078, 0, 0.643, -2.06)
-  lights.block(red, 1.642, 0.085, 0.028, 0, 0.642, -2.099)
+  lights.tail(1.642, 0.085, 0, 0.642, -2.113, 0.028)
   body.block(black, 0.332, 0.552, 0.025, 0, 0.562, -2.073)
   body.shell(black, [0.175, 0.838, -2.114, -1.783, 0.08], [0.395, 0.941, -2.13, -1.825, 0.092])
   for (let i = -2; i <= 2; i++) body.block(rubber, 0.039, 0.181, 0.26, i * 0.17, 0.236, -2.04, -0.17)
   body.block(black, 1.962, 0.074, 0.31, 0, 1.167, -1.863, 0.125)
-  body.block(pink, 1.957, 0.036, 0.06, 0, 1.198, -2.013, 0.125)
+  body.block(paint, 1.957, 0.036, 0.06, 0, 1.198, -2.013, 0.125)
   for (const s of sides) {
-    body.beam(pink, 0.077, [s * 0.728, 0.769, 1.076], [s * 0.559, 1.229, 0.181])
-    body.beam(pink, 0.114, [s * 0.763, 0.8, -1.311], [s * 0.566, 1.217, -0.625])
+    body.beam(paint, 0.077, [s * 0.728, 0.769, 1.076], [s * 0.559, 1.229, 0.181])
+    body.beam(paint, 0.114, [s * 0.763, 0.8, -1.311], [s * 0.566, 1.217, -0.625])
     body.block(black, 0.096, 0.327, 0.162, s * 0.555, 1.026, -1.855, -0.346)
-    body.block(pink, 0.063, 0.204, 0.406, s * 0.976, 1.155, -1.869, 0.125)
+    body.block(paint, 0.063, 0.204, 0.406, s * 0.976, 1.155, -1.869, 0.125)
     body.block(black, 0.182, 0.098, 1.774, s * 0.894, 0.218, 0)
     body.ribbon(rubber, [
       [new Vector3(s * 0.973, 0.328, -0.841), new Vector3(s * 0.992, 0.733, -0.836)],
       [new Vector3(s * 0.92, 0.28, -0.219), new Vector3(s * 0.911, 0.61, -0.485)],
     ], s < 0)
-    body.beam(pink, 0.067, [s * 0.935, 0.271, -0.211], [s * 0.93, 0.65, -0.502])
+    body.beam(paint, 0.067, [s * 0.935, 0.271, -0.211], [s * 0.93, 0.65, -0.502])
     body.disc(chrome, 0.104, s * 0.65, 0.295, -2.136, 0, 10)
     body.disc(rubber, 0.077, s * 0.65, 0.295, -2.14, 0, 10)
-    lights.block('#ffecad', 0.495, 0.056, 0.106, s * 0.535, 0.551, 2.031, 0.49)
-    lights.panel('#ff8660', 0.36, 0.033, s * 0.575, 0.685, -2.115)
+    lights.front.block('#ffecad', 0.495, 0.056, 0.106, s * 0.535, 0.551, 2.031, 0.49)
+    lights.tail(0.36, 0.033, s * 0.575, 0.685, -2.118)
   }
 }
 
-function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
-  const paint = VEHICLES.bike.color
+function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, paint = VEHICLES.bike.color) {
   const white = '#fff2cf'
   const jacket = '#345ada'
   const axle = 0.732
@@ -304,13 +346,13 @@ function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
   body.shell(paint, [0.602, 0.125, -0.46, -0.077, 0.067], [0.747, 0.201, -0.896, -0.064, 0.085],
     [0.864, 0.158, -0.967, -0.483, 0.064])
   body.shell(black, [0.737, 0.189, -0.668, -0.021, 0.081], [0.825, 0.155, -0.611, -0.038, 0.066])
-  lights.block(red, 0.259, 0.066, 0.053, 0, 0.816, -0.938, -0.47)
+  lights.tail(0.259, 0.066, 0, 0.804, -0.962, 0.053, -0.47)
 
   // Front fairing, smoked screen and curved mudguard.
   body.shell(paint, [0.703, 0.13, 0.39, 0.654, 0.047], [0.933, 0.25, 0.332, 0.795, 0.107],
     [1.028, 0.214, 0.322, 0.673, 0.079])
   body.shell('#303654', [1.012, 0.18, 0.344, 0.66, 0.068], [1.208, 0.13, 0.312, 0.432, 0.043])
-  lights.block('#fff3ac', 0.261, 0.082, 0.044, 0, 0.898, 0.78, 0.53)
+  lights.front.block('#fff3ac', 0.261, 0.082, 0.044, 0, 0.898, 0.78, 0.53)
   const guard = (x: number, r: number) => Array.from({ length: 6 }, (_, i) => {
     const a = (i - 3) * 0.34
     return new Vector3(x, radius + r * Math.cos(a), axle + r * Math.sin(a))
@@ -337,7 +379,7 @@ function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
     body.beam('#292944', 0.155, [s * 0.126, 0.889, -0.279], [s * 0.244, 0.648, 0.067], 0.184)
     body.beam(black, 0.127, [s * 0.244, 0.675, 0.062], [s * 0.249, 0.423, -0.217], 0.126)
     body.block(rubber, 0.138, 0.137, 0.255, s * 0.245, 0.431, -0.147, 0.109)
-    body.block(paint, 0.142, 0.037, 0.234, s * 0.245, 0.387, -0.141, 0.109)
+    body.block(VEHICLES.bike.color, 0.142, 0.037, 0.234, s * 0.245, 0.387, -0.141, 0.109)
     body.beam(jacket, 0.141, [s * 0.178, 1.221, -0.063], [s * 0.322, 1.043, 0.083], 0.149)
     body.beam(white, 0.13, [s * 0.321, 1.052, 0.063], [s * 0.32, 1.023, 0.177])
     body.beam(jacket, 0.116, [s * 0.318, 1.025, 0.155], [s * 0.316, 1.021, 0.338])
@@ -346,7 +388,7 @@ function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
   }
 
   // Oversized, chamfered helmet with a wraparound visor and a stripe over the crown.
-  body.shell(paint, [1.326, 0.171, -0.075, 0.35, 0.084], [1.417, 0.249, -0.138, 0.417, 0.122],
+  body.shell(VEHICLES.bike.color, [1.326, 0.171, -0.075, 0.35, 0.084], [1.417, 0.249, -0.138, 0.417, 0.122],
     [1.645, 0.244, -0.135, 0.399, 0.123], [1.748, 0.155, -0.056, 0.318, 0.088])
   body.shell('#181a34', [1.42, 0.246, 0.035, 0.426, 0.108], [1.477, 0.265, 0.008, 0.451, 0.124],
     [1.607, 0.254, 0.018, 0.43, 0.119])
@@ -358,26 +400,164 @@ function bike(scene: Scene, model: VehicleModel, body: Parts, lights: Parts) {
   for (const s of sides) body.disc(graphite, 0.054, s * 0.267, 1.516, 0.122, -s * Math.PI / 2, 8)
 }
 
-/** paint: optional body colour override (opponents, traffic). TODO(codex): traffic kinds, paint, brake lights. */
-export function buildVehicle(scene: Scene, kind: VehicleKind | TrafficKind, _paint?: string): VehicleModel {
+/** One tyre and hub geometry shared by the four independently moving pivots. */
+function trafficWheels(scene: Scene, model: VehicleModel, body: Parts, halfWidth: number, axle: number, radius: number, width: number) {
+  const group = parts(scene)
+  group.cylinder(rubber, radius * 2, width, 10, [0, 0, 0], 0, Math.PI / 2)
+  const face = width / 2
+  group.disc(chrome, radius * 0.61, face + 0.003, 0, 0, -Math.PI / 2, 8)
+  for (const s of sides) {
+    group.panel(graphite, radius * 0.22, radius * 0.15, face + 0.006, 0, s * radius * 0.37, 0, -Math.PI / 2)
+  }
+
+  // A five-segment lip follows the upper half of the ten-sided tyre.
+  const angles = Array.from({ length: 6 }, (_, i) => i * Math.PI / 5)
+  let source: Mesh | undefined
+  for (const s of sides) {
+    for (const z of [-axle, axle]) {
+      const arc = (r: number) => angles.map(a =>
+        new Vector3(s * (halfWidth + 0.006), radius + r * Math.sin(a), z - r * Math.cos(a)))
+      body.ribbon(black, [arc(radius + 0.05), arc(radius - 0.015)], s < 0)
+      const node = new TransformNode('wheelPivot', scene)
+      node.parent = model.root
+      node.position.set(s * (halfWidth + 0.018 - face), radius, z)
+      const mesh = source ? source.clone('wheel', node) : group.merge('wheel', node)
+      mesh.rotation.y = s < 0 ? Math.PI : 0
+      source ??= mesh
+      model.wheels.push({ node, radius, front: z > 0 })
+    }
+  }
+}
+
+function hatch(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, paint = '#45bca7') {
+  trafficWheels(scene, model, body, 0.875, 1.23, 0.31, 0.22)
+  body.shell(paint, [0.21, 0.8, -1.86, 1.85, 0.16], [0.38, 0.875, -1.95, 1.95, 0.15],
+    [0.76, 0.875, -1.95, 1.95, 0.19], [0.93, 0.83, -1.87, 1.38, 0.17])
+
+  // Short bonnet, upright hatch glass and a contrasting floating roof.
+  body.shell(glass, [0.92, 0.815, -1.79, 1.27, 0.18], [1.455, 0.69, -1.48, 0.59, 0.14])
+  body.shell('#fff4d9', [1.44, 0.72, -1.59, 0.63, 0.14], [1.53, 0.63, -1.42, 0.51, 0.12])
+  for (const s of sides) {
+    body.beam(paint, 0.122, [s * 0.765, 0.91, -1.71], [s * 0.636, 1.46, -1.41])
+    body.beam(paint, 0.085, [s * 0.747, 0.91, 1.18], [s * 0.636, 1.455, 0.52])
+    body.beam(black, 0.065, [s * 0.818, 0.92, -0.26], [s * 0.693, 1.45, -0.26], 0.105)
+    body.panel(black, 0.16, 0.04, s * 0.858, 0.846, -0.08, 0, -s * Math.PI / 2)
+    body.disc(black, 0.166, s * 0.522, 0.6, 1.954, Math.PI, 10)
+    lights.front.disc('#fff5c4', 0.132, s * 0.522, 0.6, 1.959, Math.PI, 10)
+    lights.tail(0.207, 0.258, s * 0.55, 0.61, -1.96)
+  }
+  body.panel(black, 0.76, 0.135, 0, 0.45, 1.957, 0, Math.PI)
+  body.panel(black, 1.28, 0.068, 0, 0.409, -1.955)
+  body.panel(amber, 0.45, 0.13, 0, 0.57, -1.956)
+}
+
+function van(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, stripe = '#2495ca') {
+  trafficWheels(scene, model, body, 1, 1.65, 0.39, 0.25)
+  const white = '#f8f7ef'
+  body.shell(white, [0.25, 0.94, -2.53, 2.54, 0.12], [0.44, 1, -2.6, 2.6, 0.12],
+    [0.97, 1, -2.6, 2.6, 0.12], [1.2, 0.99, -2.59, 2.33, 0.12],
+    [2.35, 0.99, -2.59, 1.64, 0.12], [2.5, 0.89, -2.49, 1.5, 0.1])
+  body.panel(glass, 1.7, 1.15, 0, 1.775, 1.994, Math.atan(0.6), Math.PI)
+  body.panel(black, 1.74, 0.15, 0, 0.53, 2.607, 0, Math.PI)
+  body.panel(graphite, 0.85, 0.27, 0, 0.792, 2.607, 0, Math.PI)
+  for (const s of sides) {
+    const x = s * 0.996
+    body.ribbon(glass, [
+      [new Vector3(x, 1.29, 0.53), new Vector3(x, 1.29, 2.08)],
+      [new Vector3(x, 2.24, 0.53), new Vector3(x, 2.24, 1.51)],
+    ], s > 0)
+    body.panel(stripe, 2.86, 0.23, x, 1.46, -1.02, 0, -s * Math.PI / 2)
+    body.panel(black, 0.19, 0.05, x, 1.225, 0.68, 0, -s * Math.PI / 2)
+    body.panel(black, 2.25, 0.1, s * 1.005, 0.47, 0, 0, -s * Math.PI / 2)
+    lights.front.panel('#ffedb1', 0.31, 0.164, s * 0.681, 0.812, 2.61, 0, Math.PI)
+    lights.tail(0.145, 0.462, s * 0.775, 0.731, -2.615)
+  }
+
+  // Matching livery across the twin rear doors, split by the centre seam.
+  body.panel(stripe, 1.74, 0.23, 0, 1.46, -2.597)
+  body.panel(graphite, 0.022, 1.83, 0, 1.4, -2.606)
+  body.panel(black, 0.23, 0.075, -0.18, 1.079, -2.607)
+  body.panel(amber, 0.46, 0.135, 0.35, 0.765, -2.607)
+  body.block(black, 1.86, 0.146, 0.15, 0, 0.385, -2.55)
+  lights.tail(0.42, 0.065, 0, 2.26, -2.6)
+}
+
+/** Amber block lettering, readable from the front (+Z) and a route number at the rear. */
+function destination(front: Parts, facing: number) {
+  const yaw = facing > 0 ? Math.PI : 0
+  const start = facing > 0 ? -0.814 : -0.22
+  function bar(x: number, y: number, w: number, h: number) {
+    front.panel(amber, w * 0.052, h * 0.052, -facing * (start + x * 0.052), 2.52 + y * 0.052, facing * 5.018, 0, yaw)
+  }
+  // 15
+  bar(0, 0, 1, 6)
+  for (const y of [-2.5, 0, 2.5]) bar(5, y, 4, 1)
+  bar(3.5, 1.25, 1, 2.5)
+  bar(6.5, -1.25, 1, 2.5)
+  if (facing < 0) return
+  // CITY
+  bar(12, 0, 1, 6)
+  for (const y of [-2.5, 2.5]) bar(13.5, y, 4, 1)
+  bar(18, 0, 1, 6)
+  bar(22.5, 0, 1, 6)
+  bar(22.5, 2.5, 5, 1)
+  for (const x of [27, 31]) bar(x, 1.5, 1, 3)
+  bar(29, 0, 5, 1)
+  bar(29, -1.5, 1, 3)
+}
+
+function bus(scene: Scene, model: VehicleModel, body: Parts, lights: Lights, paint = '#db2339') {
+  trafficWheels(scene, model, body, 1.25, 3.07, 0.51, 0.36)
+  const cream = '#ffe6b4'
+  body.shell(paint, [0.26, 1.18, -4.91, 4.91, 0.18], [0.49, 1.25, -5, 5, 0.18],
+    [4.14, 1.25, -5, 5, 0.18], [4.34, 1.16, -4.91, 4.91, 0.22], [4.4, 1.04, -4.8, 4.8, 0.21])
+
+  for (const s of sides) {
+    const yaw = -s * Math.PI / 2
+    for (let i = 0; i < 8; i++) {
+      const z = (i - 3.5) * 1.18
+      body.panel(glass, 1.105, 1.08, s * 1.256, 3.52, z, 0, yaw)
+      if (s > 0 || i < 7) body.panel(glass, 1.105, 1.032, s * 1.256, 1.63, z, 0, yaw)
+    }
+    body.panel(cream, 9.62, 0.105, s * 1.256, 2.253, 0, 0, yaw)
+    body.panel(black, 4.92, 0.135, s * 1.256, 0.54, 0, 0, yaw)
+    body.disc(cream, 0.24, s * 1.256, 2.565, 0, yaw, 10)
+    body.panel('#2c3d73', 0.635, 0.133, s * 1.262, 2.565, 0, 0, yaw)
+
+    const end = s > 0 ? Math.PI : 0
+    for (const x of sides) {
+      body.panel(glass, 1.016, 1.08, x * 0.533, 3.52, s * 5.006, 0, end)
+      body.panel(glass, 1.016, 1.07, x * 0.533, 1.617, s * 5.006, 0, end)
+    }
+    body.panel(black, s > 0 ? 1.93 : 0.72, 0.446, 0, 2.52, s * 5.008, 0, end)
+    destination(lights.front, s)
+    body.panel(cream, 2.12, 0.105, 0, 2.253, s * 5.006, 0, end)
+    body.panel(black, 2.113, 0.142, 0, 0.575, s * 5.006, 0, end)
+    lights.front.disc('#fff4bc', 0.119, s * 0.835, 0.846, 5.01, Math.PI, 10)
+    lights.tail(0.186, 0.295, s * 0.893, 0.855, -5.012)
+  }
+  // Kerbside folding doors on the left, behind the front corner.
+  for (const z of [3.883, 4.44]) body.panel(black, 0.515, 1.684, -1.258, 1.307, z, 0, Math.PI / 2)
+  body.panel(amber, 0.493, 0.14, 0, 0.837, -5.009)
+  for (const y of [0.76, 0.85, 0.94]) body.panel(graphite, 0.92, 0.05, 0, y, 5.007, 0, Math.PI)
+  lights.tail(0.555, 0.075, 0, 4.105, -5.01)
+}
+
+/** Optional body colour override for opponents and traffic (stripe on the delivery van). */
+export function buildVehicle(scene: Scene, kind: VehicleKind | TrafficKind, paint?: string): VehicleModel {
   const root = new TransformNode('vehicle', scene)
   const body = new TransformNode('body', scene)
   body.parent = root
-  const model: VehicleModel = { root, body, wheels: [], setBraking: () => {} }
-  const paint = parts(scene)
-  const lamps = parts(scene)
-  if (kind === 'sports') sports(scene, model, paint, lamps)
-  else if (kind === 'bike') bike(scene, model, paint, lamps)
-  else pickup(scene, model, paint, lamps)
+  const lights = vehicleLights(scene)
+  const model: VehicleModel = { root, body, wheels: [], setBraking: lights.setBraking }
+  const panels = parts(scene)
+  const build = { sports, pickup, bike, hatch, van, bus }[kind]
+  build(scene, model, panels, lights, paint)
 
   const gloss = new StandardMaterial('paint', scene)
   gloss.specularColor = new Color3(0.23, 0.23, 0.26)
   gloss.specularPower = 32
-  paint.merge(kind, body, gloss)
-
-  const glow = new StandardMaterial('lamps', scene)
-  glow.disableLighting = true
-  glow.emissiveColor = Color3.White()
-  lamps.merge('lights', body, glow)
+  panels.merge(kind, body, gloss)
+  lights.merge(body)
   return model
 }

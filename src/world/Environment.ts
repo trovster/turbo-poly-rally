@@ -12,7 +12,7 @@ import {
   Vector3,
   VertexBuffer,
 } from '@babylonjs/core'
-import type { Section, Strips } from './Road'
+import type { Path, Section, Strips } from './Road'
 
 /** Shared scenery interface: City and Countryside both implement this. */
 export interface Environment {
@@ -26,6 +26,8 @@ export interface Environment {
   decorate(section: Section, strips: Strips): void
   /** Called every frame with the car position (e.g. to keep the ground under the car). */
   update(focus: Vector3): void
+  /** Optional veto for a side road leaving `path` near sample `index` on `side` (e.g. not into the sea). */
+  allowJunction?(path: Path, index: number, side: -1 | 1): boolean
 }
 
 export interface Palette {

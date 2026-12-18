@@ -100,6 +100,9 @@ export class Car {
       limit = HALF_WIDTH - 1.2
       this.v = Math.max(this.v, 22)
     }
+    // Junction mouths: the barrier opens so you can turn into the side road.
+    const mouth = road.mouth(this.s)
+    if (mouth === 2 || (mouth && mouth === Math.sign(this.d))) limit = HALF_WIDTH + 40
     const onRoad = Math.abs(this.d) <= HALF_WIDTH + 0.3
     const top = st.topSpeed * (onRoad ? 1 : 0.5) + this.boost
     this.boost = Math.max(0, this.boost - 6 * dt)
@@ -123,12 +126,12 @@ export class Car {
     // Steering: none when stationary, a little less at top speed, inverted when reversing.
     // The handbrake swings the tail out: much more turn, much less grip.
     const speedFactor = clamp(Math.abs(this.v) / 6, 0, 1) * (1 - 0.35 * clamp(this.v / st.topSpeed, 0, 1))
-    const yawRate = c.steer * st.steer * speedFactor * Math.sign(this.v || 1) * (hand ? 1.7 : 1)
+    const yawRate = c.steer * st.steer * speedFactor * Math.sign(this.v || 1) * (hand ? 1.3 : 1)
     this.phi = wrap(this.phi + yawRate * dt)
     if (c.steer === 0 && onRoad && this.v > 3 && !hand) this.phi -= this.phi * ASSIST * dt
 
     // Sideways grip: travel direction gradually catches up with facing (a gentle drift).
-    const grip = (onRoad ? st.grip : st.grip * 0.6) * (hand ? 0.2 : 1)
+    const grip = (onRoad ? st.grip : st.grip * 0.6) * (hand ? 0.35 : 1)
     this.psi = wrap(this.psi + wrap(this.phi - this.psi) * (1 - Math.exp(-grip * dt)))
 
     // Move along the road frame.
