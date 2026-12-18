@@ -1,3 +1,4 @@
+import type { EnvKind } from '../game/Game'
 import { adjacent, isClosed, isStraight, type Cell } from '../world/Circuit'
 
 const COLS = 10
@@ -21,19 +22,48 @@ function poly(pts: [number, number][]): Cell[] {
   return out
 }
 
-const PRESETS = [
+export const PRESETS = [
   { name: 'Oval', cells: poly([[1, 1], [8, 1], [8, 4], [1, 4]]), loops: ['4,1', '5,4'] },
   { name: 'Zig-zag', cells: poly([[1, 2], [1, 1], [3, 1], [3, 2], [5, 2], [5, 1], [7, 1], [7, 2], [8, 2], [8, 4], [1, 4]]), loops: ['4,4'] },
   { name: 'Big L', cells: poly([[1, 0], [3, 0], [3, 3], [8, 3], [8, 5], [1, 5]]), loops: ['5,3', '4,5'] },
 ]
 
+/** A preset as race cells (loop-the-loops only in crazy mode). */
+export const presetCells = (i: number, crazy: boolean): Cell[] =>
+  PRESETS[i].cells.map((c) => ({ x: c.x, y: c.y, loop: crazy && PRESETS[i].loops.includes(key(c)) ? true : undefined }))
+
+/** Saved designer track from localStorage, validated; null if nothing usable. */
+function readSaved(): { path: Cell[]; closed: boolean } | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE) ?? 'null')
+    const path: Cell[] = s.path.map(([x, y, l]: number[]) => ({ x, y, loop: l ? true : undefined }))
+    if (!path.every((c) => Number.isInteger(c.x) && Number.isInteger(c.y) && c.x >= 0 && c.y >= 0 && c.x < COLS && c.y < ROWS)) return null
+    return { path, closed: !!s.closed && isClosed(path) }
+  } catch {
+    return null
+  }
+}
+
+/** The finished saved track, or null if there isn't a valid closed one. */
+export function savedTrack(crazy: boolean): Cell[] | null {
+  const s = readSaved()
+  return s?.closed ? s.path.map((c) => ({ x: c.x, y: c.y, loop: crazy && c.loop ? true : undefined })) : null
+}
+
 const GRASS = ['#b4d68a', '#a9cf80']
 const TREE = ['#5e9e52', '#7bbb62']
+const PAVE = ['#d3cfdb', '#c6c1d0']
+const WALLS = ['#e8a58a', '#c9786a', '#f1d6a0', '#9fb7d9', '#d9a0b8']
 
 export interface DesignerHooks {
   crazy: () => boolean
+  env: () => EnvKind
+  setEnv: (env: EnvKind) => void
   back: () => void
+  /** free lap session on this circuit */
   race: (path: Cell[]) => void
+  /** race against computer opponents on this circuit */
+  raceOpponents: (path: Cell[]) => void
 }
 
 /** Track designer overlay: draw a closed road on a grid map with a finger or mouse. */
@@ -43,7 +73,7 @@ export class Designer {
   private ctx: CanvasRenderingContext2D
   private stage: HTMLElement
   private hint: HTMLElement
-  private raceBtn: HTMLButtonElement
+  private raceBtns: HTMLButtonElement[]
   private hooks: DesignerHooks
   private path: Cell[] = []
   private closed = false
@@ -62,13 +92,17 @@ export class Designer {
         <button class="alt d-back">&#8249; Back</button>
         <h2>Design a track</h2>
         <span class="d-crazy">&#9889; Crazy</span>
+        <div class="d-world">
+          <button class="chip" data-world="city" aria-pressed="false">&#127970; City</button>
+          <button class="chip" data-world="countryside" aria-pressed="false">&#127795; Countryside</button>
+        </div>
       </div>
       <div class="d-stage"><canvas class="d-map"></canvas></div>
       <p class="d-hint"></p>
       <div class="d-bar">
         <div class="d-group"><button class="chip d-undo">&#8630; Undo</button><button class="chip d-clear">Clear</button></div>
         <div class="d-group"><span class="d-try">Try:</span>${PRESETS.map((p, i) => `<button class="chip d-preset" data-i="${i}">${p.name}</button>`).join('')}</div>
-        <button class="start d-race" disabled>Race!</button>
+        <div class="d-group"><button class="start d-race" disabled>Race!</button><button class="start d-vs" disabled>Race opponents</button></div>
       </div>`
     parent.append(this.el)
     const q = <T extends HTMLElement>(s: string) => this.el.querySelector(s) as T
@@ -76,14 +110,21 @@ export class Designer {
     this.ctx = this.cv.getContext('2d')!
     this.stage = q('.d-stage')
     this.hint = q('.d-hint')
-    this.raceBtn = q('.d-race')
+    this.raceBtns = [q('.d-race'), q('.d-vs')]
 
     this.load()
     q('.d-back').addEventListener('click', () => hooks.back())
     q('.d-undo').addEventListener('click', () => this.undo())
     q('.d-clear').addEventListener('click', () => this.set([], false))
     this.el.querySelectorAll<HTMLElement>('.d-preset').forEach((b) => b.addEventListener('click', () => this.preset(Number(b.dataset.i))))
-    this.raceBtn.addEventListener('click', () => this.raceBtn.disabled || hooks.race(this.cells()))
+    this.raceBtns[0].addEventListener('click', () => this.raceBtns[0].disabled || hooks.race(this.cells()))
+    this.raceBtns[1].addEventListener('click', () => this.raceBtns[1].disabled || hooks.raceOpponents(this.cells()))
+    this.el.querySelectorAll<HTMLElement>('[data-world]').forEach((b) =>
+      b.addEventListener('click', () => {
+        hooks.setEnv(b.dataset.world as EnvKind)
+        this.refresh()
+      }),
+    )
 
     this.cv.addEventListener('pointerdown', (e) => this.onDown(e))
     this.cv.addEventListener('pointermove', (e) => this.onMove(e))
@@ -103,6 +144,10 @@ export class Designer {
     return this.path.map((c) => ({ x: c.x, y: c.y, loop: crazy && c.loop ? true : undefined }))
   }
 
+  private get city() {
+    return this.hooks.env() === 'city'
+  }
+
   // ---------- state ----------
 
   private set(path: Cell[], closed: boolean) {
@@ -120,24 +165,14 @@ export class Designer {
   }
 
   private preset(i: number) {
-    const p = PRESETS[i]
-    const crazy = this.hooks.crazy()
-    this.set(
-      p.cells.map((c) => ({ x: c.x, y: c.y, loop: crazy && p.loops.includes(key(c)) ? true : undefined })),
-      true,
-    )
+    this.set(presetCells(i, this.hooks.crazy()), true)
   }
 
   private load() {
-    try {
-      const s = JSON.parse(localStorage.getItem(STORE) ?? 'null')
-      const path: Cell[] = s.path.map(([x, y, l]: number[]) => ({ x, y, loop: l ? true : undefined }))
-      if (path.every((c) => Number.isInteger(c.x) && Number.isInteger(c.y) && c.x >= 0 && c.y >= 0 && c.x < COLS && c.y < ROWS)) {
-        this.path = path
-        this.closed = !!s.closed && isClosed(path)
-      }
-    } catch {
-      /* nothing saved */
+    const s = readSaved()
+    if (s) {
+      this.path = s.path
+      this.closed = s.closed
     }
   }
 
@@ -152,8 +187,11 @@ export class Designer {
   /** Update buttons, hint text and canvas after any change. */
   private refresh() {
     this.save()
-    this.raceBtn.disabled = !(this.closed && isClosed(this.path))
-    this.raceBtn.classList.toggle('ready', !this.raceBtn.disabled)
+    const ready = this.closed && isClosed(this.path)
+    this.raceBtns.forEach((b) => (b.disabled = !ready))
+    this.raceBtns[0].classList.toggle('ready', ready)
+    this.el.classList.toggle('is-city', this.city)
+    this.el.querySelectorAll<HTMLElement>('[data-world]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.world === this.hooks.env())))
     const n = this.path.length
     const crazy = this.hooks.crazy()
     this.el.classList.toggle('is-crazy', crazy)
@@ -342,9 +380,10 @@ export class Designer {
     const W = COLS * s + 2 * PAD
     const H = ROWS * s + 2 * PAD
     const cx = (x: number) => PAD + (x + 0.5) * s
+    const city = this.city
     ctx.clearRect(0, 0, W, H)
     // paper
-    ctx.fillStyle = '#fbf3e4'
+    ctx.fillStyle = city ? '#ece8f2' : '#fbf3e4'
     ctx.beginPath()
     ctx.roundRect(0, 0, W, H, 10)
     ctx.fill()
@@ -352,12 +391,19 @@ export class Designer {
     const used = new Set(path.map(key))
     for (let y = 0; y < ROWS; y++)
       for (let x = 0; x < COLS; x++) {
-        ctx.fillStyle = GRASS[(x + y) & 1]
+        ctx.fillStyle = (city ? PAVE : GRASS)[(x + y) & 1]
         ctx.beginPath()
         ctx.roundRect(PAD + x * s + 2, PAD + y * s + 2, s - 4, s - 4, 8)
         ctx.fill()
-        const h = ((Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663)) >>> 0) % 9
-        if (h < 3 && !used.has(x + ',' + y)) this.tree(cx(x) + (h - 1) * s * 0.26, cx(y) + ((h * 5) % 3 - 1) * s * 0.2, s * 0.14)
+        const hash = (Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663)) >>> 0
+        const h = hash % 9
+        if (used.has(x + ',' + y)) continue
+        if (!city) {
+          if (h < 3) this.tree(cx(x) + (h - 1) * s * 0.26, cx(y) + ((h * 5) % 3 - 1) * s * 0.2, s * 0.14)
+        } else if (h < 5) {
+          this.house(cx(x) + (h % 2 ? -1 : 1) * s * 0.14, cx(y) + ((h * 5) % 3 - 1) * s * 0.12, s * (0.16 + (hash % 4) * 0.015), WALLS[hash % WALLS.length])
+          if (h < 2) this.house(cx(x) + s * 0.2 * (h ? -1 : 1), cx(y) - s * 0.2, s * 0.1, WALLS[(hash >> 3) % WALLS.length])
+        }
       }
 
     // where you can go next
@@ -417,6 +463,27 @@ export class Designer {
       this.startMarks(rw)
     }
     if (this.closed && this.hooks.crazy()) this.loops()
+  }
+
+  /** A little building seen from the front with a roof: x,y is the centre, r the half-width. */
+  private house(x: number, y: number, r: number, wall: string) {
+    const { ctx } = this
+    ctx.fillStyle = '#0000001f'
+    ctx.fillRect(x - r + 3, y - r * 0.4 + 3, r * 2, r * 1.5)
+    ctx.fillStyle = wall
+    ctx.fillRect(x - r, y - r * 0.4, r * 2, r * 1.5)
+    ctx.fillStyle = '#8a6a7a'
+    ctx.beginPath()
+    ctx.moveTo(x - r * 1.12, y - r * 0.4)
+    ctx.lineTo(x, y - r * 1.25)
+    ctx.lineTo(x + r * 1.12, y - r * 0.4)
+    ctx.fill()
+    ctx.fillStyle = '#fff8'
+    const w = r * 0.38
+    ctx.fillRect(x - r * 0.6, y - r * 0.05, w, w)
+    ctx.fillRect(x + r * 0.22, y - r * 0.05, w, w)
+    ctx.fillStyle = '#5b3f66'
+    ctx.fillRect(x - r * 0.17, y + r * 0.5, r * 0.34, r * 0.6)
   }
 
   private tree(x: number, y: number, r: number) {
