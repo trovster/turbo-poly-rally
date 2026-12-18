@@ -24,7 +24,8 @@ VITE_SITE_URL=https://example.com/tpr/ npm run build -- --base=/tpr/
 
 ## Assets
 
-Vite copies `public/` into `dist/`. The world-picker illustrations are therefore required production assets, rather than development leftovers. Original postcards have been moved into `concepts/`, which is excluded from the build. Production files are organised as:
+Vite copies `public/` into `dist/`. The world-picker illustrations are therefore required production assets, rather than development leftovers.
+Production files are organised as:
 
 - `assets/img/`: world illustrations and the social card.
 - `assets/ui/`: app/UI JavaScript, favicon and touch icon.
