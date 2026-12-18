@@ -62,6 +62,7 @@ export class Designer {
   private prev?: { x: number; y: number }
   private down?: Cell | null
   private hintTimer = 0
+  private tried = -1
 
   constructor(parent: HTMLElement, hooks: DesignerHooks) {
     this.hooks = hooks
@@ -80,7 +81,7 @@ export class Designer {
       <p class="d-hint"></p>
       <div class="d-bar">
         <div class="d-group"><button class="chip d-undo">&#8630; Undo</button><button class="chip d-clear">Clear</button></div>
-        <div class="d-group"><span class="d-try">Try:</span>${PRESETS.map((p, i) => `<button class="chip d-preset" data-i="${i}">${p.name}</button>`).join('')}</div>
+        <div class="d-group"><button class="chip d-preset">&#10024; Try a track</button></div>
         <div class="d-group"><button class="start d-race" disabled>Race!</button><button class="start d-vs" disabled>Race opponents</button></div>
       </div>`
     parent.append(this.el)
@@ -95,7 +96,8 @@ export class Designer {
     q('.d-back').addEventListener('click', () => hooks.back())
     q('.d-undo').addEventListener('click', () => this.undo())
     q('.d-clear').addEventListener('click', () => this.set([], false))
-    this.el.querySelectorAll<HTMLElement>('.d-preset').forEach((b) => b.addEventListener('click', () => this.preset(Number(b.dataset.i))))
+    // Each tap loads the next built-in track to start from.
+    q('.d-preset').addEventListener('click', () => this.preset((this.tried = (this.tried + 1) % PRESETS.length)))
     this.raceBtns[0].addEventListener('click', () => this.raceBtns[0].disabled || hooks.race(this.cells()))
     this.raceBtns[1].addEventListener('click', () => this.raceBtns[1].disabled || hooks.raceOpponents(this.cells()))
     this.el.querySelectorAll<HTMLElement>('[data-world]').forEach((b) =>
@@ -145,6 +147,7 @@ export class Designer {
 
   private preset(i: number) {
     this.set(presetCells(i, this.hooks.crazy()), true)
+    this.flash(`${PRESETS[i].name}! Tap again for another`)
   }
 
   private load() {

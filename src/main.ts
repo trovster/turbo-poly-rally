@@ -2,8 +2,9 @@ import './style.css'
 import { Game, type EnvKind, type Mode } from './game/Game'
 import { Input } from './game/Input'
 import type { VehicleKind } from './game/Vehicles'
-import { UI } from './ui/UI'
+import { UI, type Step } from './ui/UI'
 import { DEMO, circuitSamples } from './world/Circuit'
+import { PRESETS, presetCells, randomCells } from './world/Tracks'
 
 const canvas = document.createElement('canvas')
 canvas.id = 'game'
@@ -14,19 +15,29 @@ const game = new Game(canvas, input)
 const ui = new UI(game, input)
 game.onHud = ui.hud
 
-// Dev shortcut: ?env=city&vehicle=bike&seed=42&auto=1 skips the menu and starts a race.
+// Dev shortcuts: ?menu=vehicle opens the menu at a step;
+// ?env=city&vehicle=bike&mode=race|traffic|checkpoint&track=random|0..5&laps=2&seed=42&crazy&auto=1 skips the menu.
 const params = new URLSearchParams(location.search)
-if (params.has('env') || params.has('vehicle') || params.has('auto') || params.has('crazy') || params.has('track') || params.has('mode')) {
+const race = ['env', 'vehicle', 'auto', 'crazy', 'track', 'mode'].some((p) => params.has(p))
+if (params.has('menu')) ui.go(params.get('menu') as Step)
+else if (race) {
+  const crazy = params.has('crazy')
+  const track = params.get('track')
   ui.startRace({
     env: (params.get('env') as EnvKind) ?? 'countryside',
     vehicle: (params.get('vehicle') as VehicleKind) ?? 'sports',
     seed: params.has('seed') ? Number(params.get('seed')) : undefined,
     auto: params.has('auto'),
-    crazy: params.has('crazy'),
+    crazy,
     mode: (params.get('mode') as Mode) ?? undefined,
     laps: Number(params.get('laps')) || undefined,
     opponents: Number(params.get('opponents')) || undefined,
-    circuit: params.has('track') ? circuitSamples(DEMO) : undefined,
+    circuit:
+      track === null
+        ? undefined
+        : circuitSamples(
+            track === 'random' ? randomCells(Math.floor(Math.random() * 1e9), crazy) : PRESETS[Number(track)] ? presetCells(Number(track), crazy) : DEMO,
+          ),
   })
 }
 
