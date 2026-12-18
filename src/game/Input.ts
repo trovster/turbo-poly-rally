@@ -16,8 +16,8 @@ const KEYS: Record<string, Control> = {
 }
 
 /** Tilt steering tuning: degrees ignored around level, and degrees for full lock. */
-const TILT_DEAD = 3
-const TILT_LOCK = 25
+const TILT_DEAD = 5
+const TILT_LOCK = 50
 
 /** How far a landscape device is turned like a steering wheel, -1 (left) .. 1 (right). */
 function tiltSteer(beta: number, gamma: number) {
