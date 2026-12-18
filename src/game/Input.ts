@@ -14,16 +14,37 @@ const KEYS: Record<string, Control> = {
   KeyF: 'flash',
 }
 
+/** Tilt steering tuning: degrees ignored around level, and degrees for full lock. */
+const TILT_DEAD = 3
+const TILT_LOCK = 25
+
+/** How far a landscape device is turned like a steering wheel, -1 (left) .. 1 (right). */
+function tiltSteer(beta: number, gamma: number) {
+  const r = Math.PI / 180
+  // Gravity in device axes (W3C beta/gamma), then in screen axes for the current rotation.
+  const gx = Math.cos(beta * r) * Math.sin(gamma * r)
+  const gy = -Math.sin(beta * r)
+  const a = (screen.orientation?.angle ?? Number((window as { orientation?: number }).orientation ?? 0)) * r
+  const right = gx * Math.cos(a) - gy * Math.sin(a)
+  const up = gx * Math.sin(a) + gy * Math.cos(a)
+  const deg = Math.atan2(right, -up) / r
+  return Math.sign(deg) * Math.min(1, Math.max(0, (Math.abs(deg) - TILT_DEAD) / (TILT_LOCK - TILT_DEAD)))
+}
+
 /** Keyboard + multi-touch controls. Each control is held while any key or pointer is holding it. */
 export class Input {
   private held = new Map<Control, Set<string>>()
   /** Smoothed steering, -1 (left) .. 1 (right). */
   steer = 0
-  onPause?: () => void
+  private tilt = false
+  private tiltTarget = 0
+  private tiltReq = 0
 
   constructor() {
+    addEventListener('deviceorientation', (e) => {
+      if (this.tilt && e.beta !== null && e.gamma !== null) this.tiltTarget = tiltSteer(e.beta, e.gamma)
+    })
     addEventListener('keydown', (e) => {
-      if (e.code === 'Escape' || e.code === 'KeyP') this.onPause?.()
       const c = KEYS[e.code]
       if (!c) return
       e.preventDefault()
@@ -98,9 +119,37 @@ export class Input {
     return this.isHeld('flash')
   }
 
-  /** Ramp digital steering so taps feel smooth rather than twitchy. */
+  /** Tilt steering on or off. Call from a tap (iOS asks for permission then). Resolves whether tilt is now on (null if superseded). */
+  async setTilt(on: boolean): Promise<boolean | null> {
+    const req = ++this.tiltReq
+    this.tilt = false
+    this.tiltTarget = 0
+    const D = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> } | undefined
+    if (!on || !D) return false
+    const allowed = !D.requestPermission || (await D.requestPermission().catch(() => 'denied')) === 'granted'
+    // No sensor (e.g. a desktop): no real reading arrives.
+    const ok = allowed && await new Promise<boolean>((resolve) => {
+      const done = (v: boolean) => {
+        clearTimeout(timer)
+        removeEventListener('deviceorientation', read)
+        resolve(v)
+      }
+      const read = (e: DeviceOrientationEvent) => e.beta !== null && done(true)
+      const timer = setTimeout(() => done(false), 1500)
+      addEventListener('deviceorientation', read)
+    })
+    if (req !== this.tiltReq) return null // superseded by a later call
+    this.tilt = ok
+    return ok
+  }
+
+  /** Ramp digital steering so taps feel smooth rather than twitchy; tilt eases to the wheel angle when no key or pad is held. */
   update(dt: number) {
     const target = (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0)
+    if (this.tilt && target === 0) {
+      this.steer += (this.tiltTarget - this.steer) * Math.min(1, dt * 12)
+      return
+    }
     const rate = target === 0 || Math.sign(target) !== Math.sign(this.steer) ? 8 : 4
     const delta = target - this.steer
     this.steer += Math.sign(delta) * Math.min(Math.abs(delta), rate * dt)

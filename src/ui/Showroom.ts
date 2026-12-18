@@ -8,14 +8,15 @@ import {
   Scene,
   StandardMaterial,
   Vector3,
-  type Color4,
   type Engine,
   type TransformNode,
 } from '@babylonjs/core'
 import { buildVehicle, type VehicleKind } from '../game/Vehicles'
 import { POSTCARD, SUN_DIR } from '../world/Environment'
 
-const CREAM = Color3.FromHexString('#fbf3e4')
+/** One backdrop, one disc, one camera for every vehicle, so the four windows read as a set. */
+const BACKDROP = Color3.FromHexString('#f6e3d6').toColor4(1)
+const DISC = 3.1
 
 /**
  * The vehicles turning slowly on turntables, drawn on the game canvas inside DOM "windows":
@@ -25,10 +26,10 @@ const CREAM = Color3.FromHexString('#fbf3e4')
 export class Showroom {
   private scene: Scene
   private engine: Engine
-  private views: { el: HTMLElement; cam: ArcRotateCamera; root: TransformNode; tint: Color4 }[] = []
+  private views: { el: HTMLElement; cam: ArcRotateCamera; root: TransformNode }[] = []
   private last = 0
 
-  constructor(engine: Engine, slots: { el: HTMLElement; kind: VehicleKind; color: string }[]) {
+  constructor(engine: Engine, slots: { el: HTMLElement; kind: VehicleKind }[]) {
     this.engine = engine
     const scene = (this.scene = new Scene(engine))
     scene.detachControl()
@@ -48,38 +49,35 @@ export class Showroom {
     sun.intensity = 1.15
 
     // One turntable every camera sees; each vehicle is seen only by its own camera (layer masks).
-    const deck = MeshBuilder.CreateCylinder('turntable', { diameter: 6.2, height: 0.16, tessellation: 36 }, scene)
+    const deck = MeshBuilder.CreateCylinder('turntable', { diameter: DISC * 2, height: 0.16, tessellation: 36 }, scene)
     deck.position.y = -0.08
     const deckMat = new StandardMaterial('deck', scene)
     deckMat.diffuseColor = Color3.FromHexString('#e8c3b4')
     deckMat.specularColor = Color3.Black()
     deck.material = deckMat
 
-    slots.forEach(({ el, kind, color }, i) => {
+    slots.forEach(({ el, kind }, i) => {
       const bit = 1 << i
       const model = buildVehicle(scene, kind)
       model.setBraking(false)
       for (const m of model.root.getChildMeshes()) m.layerMask = bit
-      const { min, max } = model.root.getHierarchyBoundingVectors()
-      const cam = new ArcRotateCamera('cam' + i, 2.15, 1.16, 1, new Vector3(0, (max.y - min.y) * 0.32, 0), scene)
+      // Same framing for all: the whole disc fits the window, so vehicles keep their real sizes.
+      const cam = new ArcRotateCamera('cam' + i, 2.15, 1.16, 1, new Vector3(0, 0.3, 0), scene)
       cam.layerMask = bit
       cam.fovMode = Camera.FOVMODE_HORIZONTAL_FIXED
       cam.fov = 0.62
-      // Fit the longest side while it turns, with a floor so the motorbike doesn't fill the window.
-      const reach = Math.max(1.7, Math.hypot(max.x - min.x, max.z - min.z) / 2)
-      cam.radius = (reach * 1.3) / Math.tan(cam.fov / 2)
+      cam.radius = (DISC * 1.08) / Math.tan(cam.fov / 2)
       cam.minZ = 0.1
       model.root.rotation.y = -0.5 + i * 0.7
-      this.views.push({ el, cam, root: model.root, tint: Color3.Lerp(CREAM, Color3.FromHexString(color), 0.2).toColor4(1) })
+      this.views.push({ el, cam, root: model.root })
     })
     scene.activeCameras = this.views.map((v) => v.cam)
     scene.onBeforeCameraRenderObservable.add((cam) => {
-      const v = this.views.find((w) => w.cam === cam)
-      if (!v) return
+      if (!this.views.some((v) => v.cam === cam)) return
       const w = engine.getRenderWidth()
       const h = engine.getRenderHeight()
       const vp = cam.viewport
-      engine.scissorClear(Math.floor(vp.x * w), Math.floor(vp.y * h), Math.ceil(vp.width * w) + 1, Math.ceil(vp.height * h) + 1, v.tint)
+      engine.scissorClear(Math.floor(vp.x * w), Math.floor(vp.y * h), Math.ceil(vp.width * w) + 1, Math.ceil(vp.height * h) + 1, BACKDROP)
     })
   }
 

@@ -39,10 +39,8 @@ export interface DesignerHooks {
   env: () => EnvKind
   setEnv: (env: EnvKind) => void
   back: () => void
-  /** free lap session on this circuit */
+  /** race computer opponents on this circuit */
   race: (path: Cell[]) => void
-  /** race against computer opponents on this circuit */
-  raceOpponents: (path: Cell[]) => void
 }
 
 /** Track designer overlay: draw a closed road on a grid map with a finger or mouse. */
@@ -52,7 +50,7 @@ export class Designer {
   private ctx: CanvasRenderingContext2D
   private stage: HTMLElement
   private hint: HTMLElement
-  private raceBtns: HTMLButtonElement[]
+  private raceBtn: HTMLButtonElement
   private hooks: DesignerHooks
   private path: Cell[] = []
   private closed = false
@@ -82,7 +80,7 @@ export class Designer {
       <div class="d-bar">
         <div class="d-group"><button class="chip d-undo">&#8630; Undo</button><button class="chip d-clear">Clear</button></div>
         <div class="d-group"><button class="chip d-preset">&#10024; Try a track</button></div>
-        <div class="d-group"><button class="start d-race" disabled>Race!</button><button class="start d-vs" disabled>Race opponents</button></div>
+        <div class="d-group"><button class="start d-race" disabled>Race! &#127937;</button></div>
       </div>`
     parent.append(this.el)
     const q = <T extends HTMLElement>(s: string) => this.el.querySelector(s) as T
@@ -90,7 +88,7 @@ export class Designer {
     this.ctx = this.cv.getContext('2d')!
     this.stage = q('.d-stage')
     this.hint = q('.d-hint')
-    this.raceBtns = [q('.d-race'), q('.d-vs')]
+    this.raceBtn = q('.d-race')
 
     this.load()
     q('.d-back').addEventListener('click', () => hooks.back())
@@ -98,8 +96,7 @@ export class Designer {
     q('.d-clear').addEventListener('click', () => this.set([], false))
     // Each tap loads the next built-in track to start from.
     q('.d-preset').addEventListener('click', () => this.preset((this.tried = (this.tried + 1) % PRESETS.length)))
-    this.raceBtns[0].addEventListener('click', () => this.raceBtns[0].disabled || hooks.race(this.cells()))
-    this.raceBtns[1].addEventListener('click', () => this.raceBtns[1].disabled || hooks.raceOpponents(this.cells()))
+    this.raceBtn.addEventListener('click', () => this.raceBtn.disabled || hooks.race(this.cells()))
     this.el.querySelectorAll<HTMLElement>('[data-world]').forEach((b) =>
       b.addEventListener('click', () => {
         hooks.setEnv(b.dataset.world as EnvKind)
@@ -170,8 +167,8 @@ export class Designer {
   private refresh() {
     this.save()
     const ready = this.closed && isClosed(this.path)
-    this.raceBtns.forEach((b) => (b.disabled = !ready))
-    this.raceBtns[0].classList.toggle('ready', ready)
+    this.raceBtn.disabled = !ready
+    this.raceBtn.classList.toggle('ready', ready)
     this.el.classList.toggle('is-city', this.city)
     this.el.querySelectorAll<HTMLElement>('[data-world]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.world === this.hooks.env())))
     const n = this.path.length

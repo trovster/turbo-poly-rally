@@ -1,4 +1,4 @@
-import type { CheckpointResult, EnvKind, Game, GameOptions, Hud, Mode } from '../game/Game'
+import type { CheckpointResult, EnvKind, Game, GameOptions, Hud, Mode, WreckResult } from '../game/Game'
 import { STATS } from '../game/Car'
 import type { Input } from '../game/Input'
 import type { RaceResult } from '../game/Race'
@@ -8,7 +8,7 @@ import { PRESETS, presetCells, randomCells } from '../world/Tracks'
 import { Designer, savedTrack } from './Designer'
 import { Showroom } from './Showroom'
 
-type State = 'menu' | 'race' | 'paused' | 'design' | 'results'
+type State = 'menu' | 'race' | 'paused' | 'design' | 'results' | 'stats'
 /** Start menu steps, in order. */
 export type Step = 'mode' | 'world' | 'vehicle' | 'options'
 const STEPS: Step[] = ['mode', 'world', 'vehicle', 'options']
@@ -19,8 +19,25 @@ const MODES: Record<Mode, { name: string; blurb: string; icon: string; color: st
   race: { name: 'Race', blurb: 'Laps vs computer racers', icon: '&#127937;', color: '#a27ae6' },
   checkpoint: { name: 'Checkpoint', blurb: 'Beat the clock', icon: '&#9201;&#65039;', color: '#5ab0f0' },
 }
+/** On/off options on the Options step, for every mode (tilt only on touch screens). */
+const TOGGLES = {
+  crazy: { name: 'Crazy mode', blurb: 'Boosts, power-ups &amp; loops', icon: '&#9889;' },
+  traffic: { name: 'Traffic', blurb: 'Cars, vans &amp; buses', icon: '&#128652;' },
+  damage: { name: 'Damage', blurb: 'Too many crashes ends it', icon: '&#128165;' },
+  tilt: { name: 'Tilt to steer', blurb: 'Turn it like a wheel', icon: '&#128241;' },
+}
+type Toggle = keyof typeof TOGGLES
 const LAPS = [2, 3, 5]
 const MEDALS = ['&#129351;', '&#129352;', '&#129353;']
+
+interface Choices extends Record<Toggle, boolean> {
+  env: EnvKind
+  vehicle: VehicleKind
+  mode: Mode
+  laps: number
+  /** 'mine' = the saved designer track, 'random' = randomCells(seed), otherwise a preset index */
+  track: string
+}
 
 const ordinal = (n: number) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10 < 4 ? n % 10 : 0] ?? 'th')
 
@@ -55,6 +72,12 @@ const lapText = (t: number) => {
 }
 /** Countdown clock: 42.3, or 1:05.2 from a minute up. */
 const clockText = (t: number) => (t >= 60 ? lapText(t) : (Math.floor(Math.max(0, t) * 10) / 10).toFixed(1))
+/** Seconds -> 45s, 12m 5s or 3h 20m */
+const timeText = (s: number) => {
+  const m = Math.floor(s / 60)
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : m ? `${m}m ${Math.floor(s % 60)}s` : `${Math.floor(s)}s`
+}
+const miles = (m: number, dp = 2) => (m / MILE).toFixed(dp)
 
 /** Vehicle stats as 25–100 % bars, relative to the other vehicles. */
 const statBars = (k: VehicleKind) =>
@@ -81,6 +104,11 @@ const stripes = (n: number) =>
 
 /** The "(P)" handbrake symbol. */
 const handbrakeIcon = `<svg viewBox="0 0 48 48"><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M13 9a19 19 0 0 0 0 30M35 9a19 19 0 0 1 0 30"/></g><text x="24" y="32" text-anchor="middle" font-size="24" font-weight="900" fill="#fff" font-family="system-ui,sans-serif">P</text></svg>`
+/** Speaker with sound waves. */
+const hornIcon = `<svg viewBox="0 0 48 48"><path d="M7 19h7l13-9v28l-13-9H7z" fill="#fff"/><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M33 18a8 8 0 0 1 0 12M38 13a15 15 0 0 1 0 22"/></g></svg>`
+/** Headlamp with beams (the main-beam symbol). */
+const flashIcon = `<svg viewBox="0 0 48 48"><path d="M24 11c9 0 16 5 16 13s-7 13-16 13z" fill="#fff"/><g stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M6 15h12M6 22h12M6 29h12M6 36h12"/></g></svg>`
+const kbd = (k: string) => `<kbd>${k}</kbd>`
 
 const confetti = () => '<div class="confetti">' + Array.from({ length: 28 }, (_, i) => `<i style="--i:${i}"></i>`).join('') + '</div>'
 
@@ -101,17 +129,11 @@ const store = (key: string, value: unknown) => {
   }
 }
 
-/** DOM overlay: step-by-step start menu, HUD, touch controls, pause, results. Drives Game start/stop/pause. */
+/** DOM overlay: step-by-step start menu, HUD, touch controls, pause, results, stats. Drives Game start/stop/pause. */
 export class UI {
   private state: State = 'menu'
   private step: Step = 'mode'
-  private env: EnvKind = 'city'
-  private vehicle: VehicleKind = 'sports'
-  private crazy = false
-  private mode: Mode = 'free'
-  private laps = 3
-  /** 'mine' = the saved designer track, 'random' = randomCells(seed), otherwise a preset index */
-  private track = '0'
+  private c: Choices = { env: 'city', vehicle: 'sports', mode: 'free', laps: 3, track: '0', crazy: false, traffic: false, damage: false, tilt: false }
   private seed = Math.floor(Math.random() * 1e9)
   private preview?: { seed: number; cells: Cell[] }
   private designer: Designer
@@ -127,14 +149,22 @@ export class UI {
   private cpTime: HTMLElement
   private cpGates: HTMLElement
   private cpNext: HTMLElement
+  private cpLevel: HTMLElement
+  private dmg: HTMLElement
   private cheer: HTMLElement
   private results: HTMLElement
+  private statsEl: HTMLElement
   private boosting = false
+  private damage = 0
   private root = document.createElement('div')
   private mph: HTMLElement
   private mi: HTMLElement
   private shown = ''
   private advance = 0
+  private toastTimer = 0
+  private resetTimer = 0
+  /** when the last checkpoint / level cheer started, so the two can share one cheer */
+  private cheered = { bonus: -1e9, level: -1e9, text: '', n: 1 }
 
   private game: Game
   private input: Input
@@ -143,12 +173,15 @@ export class UI {
     this.game = game
     this.input = input
     const saved = load(STORE)
-    if (saved.env in WORLDS) this.env = saved.env
-    if (saved.vehicle in VEHICLES) this.vehicle = saved.vehicle
-    this.crazy = saved.crazy === true
-    if (saved.mode in MODES) this.mode = saved.mode
-    if (LAPS.includes(saved.laps)) this.laps = saved.laps
-    if (saved.track === 'mine' || saved.track === 'random' || PRESETS[saved.track]) this.track = String(saved.track)
+    const c = this.c
+    if (saved.env in WORLDS) c.env = saved.env
+    if (saved.vehicle in VEHICLES) c.vehicle = saved.vehicle
+    if (saved.mode in MODES) c.mode = saved.mode
+    if (LAPS.includes(saved.laps)) c.laps = saved.laps
+    if (saved.track === 'mine' || saved.track === 'random' || PRESETS[saved.track]) c.track = String(saved.track)
+    for (const k of Object.keys(TOGGLES) as Toggle[]) c[k] = saved[k] === true
+    // Traffic used to be a mode.
+    if (saved.mode === 'traffic') c.traffic = true
 
     this.root.id = 'ui'
     this.root.innerHTML = this.template()
@@ -166,34 +199,34 @@ export class UI {
     this.cpTime = $(this.root, '.cp-time')
     this.cpGates = $(this.root, '.cp-gates')
     this.cpNext = $(this.root, '.cp-next')
+    this.cpLevel = $(this.root, '.cp-lvl')
+    this.dmg = $(this.root, '.dmg')
     this.cheer = $(this.root, '.cheer')
     this.results = $(this.root, '.results .panel')
+    this.statsEl = $(this.root, '.statsp .panel')
     this.designer = new Designer(this.root, {
-      crazy: () => this.crazy,
-      env: () => this.env,
+      crazy: () => this.c.crazy,
+      env: () => this.c.env,
       setEnv: (env) => this.choose({ env }),
       back: () => {
         this.setState('menu')
         // Coming back from designing: pick the new track.
-        if (savedTrack(this.crazy)) this.choose({ track: 'mine' })
+        if (savedTrack(this.c.crazy)) this.choose({ track: 'mine' })
         this.go('options')
       },
-      race: (path) => this.startRace({ env: this.env, vehicle: this.vehicle, crazy: this.crazy, circuit: circuitSamples(path) }),
-      raceOpponents: (path) =>
-        this.startRace({ env: this.env, vehicle: this.vehicle, crazy: this.crazy, mode: 'race', laps: this.laps, circuit: circuitSamples(path) }),
+      race: (path) => this.startRace({ ...this.settings(), mode: 'race', laps: this.c.laps, circuit: circuitSamples(path) }),
     })
     // Before the first game scene exists (see Showroom).
     this.showroom = new Showroom(
       game.engine,
-      [...this.root.querySelectorAll<HTMLElement>('.veh')].map((b) => {
-        const kind = b.dataset.vehicle as VehicleKind
-        return { el: $(b, '.view'), kind, color: VEHICLES[kind].color }
-      }),
+      [...this.root.querySelectorAll<HTMLElement>('.veh')].map((b) => ({ el: $(b, '.view'), kind: b.dataset.vehicle as VehicleKind })),
     )
     this.game.onPickup = () => this.retrigger('popping')
     this.game.onRaceEnd = (r) => this.showResults(r)
-    this.game.onCheckpoint = (bonus) => this.checkpoint(bonus)
+    this.game.onCheckpoint = (bonus) => this.cheerUp('bonus', bonus)
+    this.game.onLevel = (level) => this.cheerUp('level', level)
     this.game.onCheckpointEnd = (r) => this.checkpointEnd(r)
+    this.game.onWrecked = (r) => this.wrecked(r)
 
     this.wire()
     this.syncChoices()
@@ -232,45 +265,60 @@ export class UI {
         </button>`
       })
       .join('')
+    const toggles = (Object.keys(TOGGLES) as Toggle[])
+      .map(
+        (k) =>
+          `<button class="toggle" data-opt="${k}" aria-pressed="false"><span class="ti">${TOGGLES[k].icon}</span><span class="tt"><b>${TOGGLES[k].name}</b><small>${TOGGLES[k].blurb}</small></span><span class="sw"><i></i></span></button>`,
+      )
+      .join('')
     const laps = LAPS.map((n) => `<button class="chip lapchip" data-laps="${n}" aria-pressed="false">${n}</button>`).join('')
     return `
       <section class="menu">
         <nav class="steps">${steps}</nav>
+        <button class="st-btn" aria-label="My stats" title="My stats">&#127942;</button>
         <div class="m-body">
           <div class="step s-mode"><h1>Endless Racer</h1><div class="modes">${modes}</div></div>
           <div class="step s-world">${worlds}</div>
           <div class="step s-vehicle">${vehicles}</div>
           <div class="step s-options">
-            <div class="opt-row">
-              <button class="toggle crazy" aria-pressed="false"><span class="bolt">&#9889;</span><span><b>Crazy mode</b><small>Boosts, power-ups &amp; loops</small></span><span class="sw"><i></i></span></button>
-              <div class="laps"><span class="lbl">Laps</span>${laps}</div>
+            <div class="opt-top">
+              <div class="toggles">${toggles}</div>
+              <div class="laps"><span class="lbl">Laps</span><span class="lapset">${laps}</span></div>
+              <div class="rnd-slot"></div>
             </div>
             <div class="tracks"></div>
+            <p class="toast" aria-live="polite"></p>
           </div>
         </div>
         <div class="m-foot">
           <button class="alt m-back">&#8249; Back</button>
-          <p class="hint">Enter next &middot; Esc back &middot; Arrows or WASD drive &middot; Space handbrake &middot; P pause</p>
+          <p class="hint">Enter next &middot; Esc back &middot; Arrows or WASD drive &middot; Space handbrake &middot; H horn &middot; F flash &middot; P pause</p>
           <button class="start m-next">Next &#8250;</button>
         </div>
       </section>
-      <div class="hud"><div class="lapbox"><b class="lap">Lap 1</b><span class="lt">0:00.0</span><small class="best"></small></div>
-        <div class="racebox"><b class="place">1st</b><span class="rlap">Lap 1 / 3</span></div>
-        <div class="cpbox"><b class="cp-time">0.0</b><span class="cp-info"><span class="cp-gates"></span><span class="cp-next"></span></span><b class="cp-bonus"></b></div>
-        <div class="badge">&#128678; Traffic</div>
+      <div class="hud">
+        <div class="tl">
+          <div class="lapbox"><b class="lap">Lap 1</b><span class="lt">0:00.0</span><small class="best"></small></div>
+          <div class="racebox"><b class="place">1st</b><span class="rlap">Lap 1 / 3</span></div>
+          <div class="cpbox"><small class="cp-lvl">Level 1</small><b class="cp-time">0.0</b><span class="cp-info"><span class="cp-gates"></span><span class="cp-next"></span></span><b class="cp-bonus"></b></div>
+          <div class="dmg" data-lvl="ok"><span>&#128295;</span><span class="dbar"><i></i></span></div>
+          <div class="badge">&#128652; Traffic</div>
+        </div>
         <div class="count" aria-live="polite"></div>
         <div class="cheer" aria-live="polite"></div>
         <div class="boost">BOOST!</div><div class="wrong">Wrong way! &#8634;</div><div class="pop">&#9889;</div>
         <div class="pill"><b class="mph">0</b><small>mph</small><span class="sep"></span><span class="mi">0.00</span><small>mi</small></div>
         <button class="round pause-btn" aria-label="Pause"><svg viewBox="0 0 48 48"><path d="M16 11v26M32 11v26" stroke="#fff" stroke-width="8" stroke-linecap="round"/></svg></button></div>
       <div class="touch">
+        <div class="extras"><button class="pad round horn" data-c="horn" aria-label="Horn">${hornIcon}${kbd('H')}</button><button class="pad round flash" data-c="flash" aria-label="Flash lights">${flashIcon}${kbd('F')}</button></div>
         <div class="steer"><button class="pad round" data-c="left" aria-label="Steer left">${chevrons(true)}</button><button class="pad round" data-c="right" aria-label="Steer right">${chevrons(false)}</button></div>
         <div class="pedals"><button class="pad round hbrake" data-c="handbrake" aria-label="Handbrake">${handbrakeIcon}</button><button class="pad pedal brake" data-c="brake" aria-label="Brake">${stripes(2)}</button><button class="pad pedal gas" data-c="throttle" aria-label="Accelerator">${stripes(4)}</button></div>
       </div>
       <section class="results"><div class="panel"></div></section>
+      <section class="statsp"><div class="panel"></div></section>
       <section class="pause"><div class="panel"><h2>Paused</h2>
-        <button class="big resume">Resume</button>
-        <div class="row"><button class="alt restart">Restart</button><button class="alt tomenu">Menu</button></div>
+        <button class="big resume">Resume ${kbd('P')}</button>
+        <div class="row"><button class="alt restart">Restart ${kbd('R')}</button><button class="alt tomenu">Menu ${kbd('M')}</button></div>
       </div></section>
       <section class="rotate"><div class="panel"><div class="phone">&#128241;</div><h2>Turn your iPad sideways</h2><p>Endless Racer is played in landscape.</p></div></section>`
   }
@@ -285,7 +333,8 @@ export class UI {
     each('vehicle', (v) => this.choose({ vehicle: v as VehicleKind }, true))
     each('laps', (v) => this.choose({ laps: Number(v) }))
     each('goto', (v) => this.go(v as Step))
-    $(this.root, '.tracks').addEventListener('click', (e) => {
+    each('opt', (v) => (v === 'tilt' ? this.setTilt(!this.c.tilt) : this.choose({ [v]: !this.c[v as Toggle] })))
+    $(this.root, '.s-options').addEventListener('click', (e) => {
       const t = (e.target as HTMLElement).closest<HTMLElement>('.trk')
       if (!t) return
       if (t.dataset.track === undefined) {
@@ -293,14 +342,14 @@ export class UI {
         this.designer.open()
       } else {
         // Tapping the chosen Random tile rolls a new track.
-        if (t.dataset.track === 'random' && this.track === 'random') this.seed = Math.floor(Math.random() * 1e9)
+        if (t.dataset.track === 'random' && this.c.track === 'random') this.seed = Math.floor(Math.random() * 1e9)
         this.choose({ track: t.dataset.track })
       }
     })
     this.root.querySelectorAll<HTMLElement>('[data-c]').forEach((b) => this.input.bind(b, b.dataset.c as never))
     on('.m-next', () => this.next())
     on('.m-back', () => this.back())
-    on('.crazy', () => this.choose({ crazy: !this.crazy }))
+    on('.st-btn', () => this.openStats())
     on('.pause-btn', () => this.pause())
     on('.resume', () => this.resume())
     on('.restart', () => this.startRace(this.game.options!))
@@ -310,37 +359,58 @@ export class UI {
       if (b?.classList.contains('again')) this.startRace(this.game.options!)
       else if (b) this.toMenu()
     })
+    this.statsEl.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button')
+      if (b?.classList.contains('st-reset')) this.resetStats(b)
+      else if (b) this.setState('menu')
+    })
+    // A soft click for every menu, option and pause tap (the sound engine may only start inside a tap).
+    this.root.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button:not([data-c])')) this.game.ensureSound().click()
+    })
 
-    this.input.onPause = () => (this.state === 'race' ? this.pause() : this.state === 'paused' && this.resume())
     document.addEventListener('visibilitychange', () => document.hidden && this.pause())
     matchMedia('(orientation: portrait)').addEventListener('change', (e) => e.matches && this.pause())
     addEventListener('keydown', (e) => {
-      if (this.state !== 'menu' || e.repeat) return
-      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-        if ((e.target as HTMLElement).closest('button')) return // a focused button: let Enter press it
-        e.preventDefault()
-        this.next()
-      } else if (e.code === 'Escape') this.back()
+      if (e.repeat) return
+      const k = e.code
+      if (this.state === 'race' && (k === 'KeyP' || k === 'Escape')) this.pause()
+      else if (this.state === 'paused' && (k === 'KeyP' || k === 'KeyR' || k === 'KeyM')) {
+        this.game.ensureSound().click()
+        if (k === 'KeyP') this.resume()
+        else if (k === 'KeyR') this.startRace(this.game.options!)
+        else this.toMenu()
+      } else if (this.state === 'stats' && k === 'Escape') this.setState('menu')
+      else if (this.state === 'menu') {
+        if (k === 'Enter' || k === 'NumpadEnter') {
+          if ((e.target as HTMLElement).closest('button')) return // a focused button: let Enter press it
+          e.preventDefault()
+          this.next()
+        } else if (k === 'Escape') this.back()
+      }
     })
 
+    // Key letters only where there's a keyboard: a mouse-and-keyboard computer, or once any key is pressed.
+    const keys = () => document.body.classList.add('keys')
+    if (matchMedia('(hover: hover) and (pointer: fine)').matches) keys()
+    addEventListener('keydown', keys, { once: true })
     // Touch controls: coarse pointers, any real touch, or ?touch=1 for testing.
     const show = () => document.body.classList.add('touch')
     if (matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('touch')) show()
     addEventListener('touchstart', show, { once: true, passive: true })
+    // iOS only shows :active (the pressed look) with a touch listener somewhere.
+    document.addEventListener('touchstart', () => {}, { passive: true })
+    // Tilt was on last time: turn it back on at the first tap (iOS only asks for motion access inside a tap).
+    if (this.c.tilt) addEventListener('click', () => this.c.tilt && this.setTilt(true, false), { once: true, capture: true })
     // Stop iOS pinch / gesture zoom and double-tap zoom.
     for (const t of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(t, (e) => e.preventDefault())
     addEventListener('dblclick', (e) => e.preventDefault())
   }
 
   /** Record a choice. Nothing restarts: the background drive keeps going until Start. */
-  private choose(c: { env?: EnvKind; vehicle?: VehicleKind; crazy?: boolean; mode?: Mode; laps?: number; track?: string }, advance = false) {
-    this.env = c.env ?? this.env
-    this.vehicle = c.vehicle ?? this.vehicle
-    this.crazy = c.crazy ?? this.crazy
-    this.mode = c.mode ?? this.mode
-    this.laps = c.laps ?? this.laps
-    this.track = c.track ?? this.track
-    store(STORE, { env: this.env, vehicle: this.vehicle, crazy: this.crazy, mode: this.mode, laps: this.laps, track: this.track })
+  private choose(c: Partial<Choices>, advance = false) {
+    Object.assign(this.c, c)
+    store(STORE, this.c)
     this.syncChoices()
     if (advance && this.state === 'menu') {
       // A moment to see the tick, then on to the next step.
@@ -348,6 +418,24 @@ export class UI {
       clearTimeout(this.advance)
       this.advance = window.setTimeout(() => this.step === step && this.state === 'menu' && this.next(), 280)
     }
+  }
+
+  /** Tilt steering on/off; if the device can't (or may not) tilt, switch it back off and say why. */
+  private setTilt(on: boolean, tell = true) {
+    this.choose({ tilt: on })
+    void this.input.setTilt(on).then((ok) => {
+      if (!on || ok !== false) return
+      this.choose({ tilt: false })
+      if (tell) this.toast('Tilt to steer isn&rsquo;t available here')
+    })
+  }
+
+  private toast(html: string) {
+    const t = $(this.root, '.toast')
+    t.innerHTML = html
+    t.classList.add('show')
+    clearTimeout(this.toastTimer)
+    this.toastTimer = window.setTimeout(() => t.classList.remove('show'), 2600)
   }
 
   /** Show a menu step (also the ?menu=<step> dev shortcut). */
@@ -389,40 +477,43 @@ export class UI {
 
   /** The cells for the chosen race track (falls back to the first preset). */
   private trackCells(): Cell[] {
-    if (this.track === 'random') return randomCells(this.seed, this.crazy)
-    return (this.track === 'mine' ? savedTrack(this.crazy) : null) ?? presetCells(PRESETS[Number(this.track)] ? Number(this.track) : 0, this.crazy)
+    const { track, crazy } = this.c
+    if (track === 'random') return randomCells(this.seed, crazy)
+    return (track === 'mine' ? savedTrack(crazy) : null) ?? presetCells(PRESETS[Number(track)] ? Number(track) : 0, crazy)
   }
 
   private syncChoices() {
+    const c = this.c
     const on = (sel: string, test: (b: HTMLElement) => boolean) =>
       this.root.querySelectorAll<HTMLElement>(sel).forEach((b) => b.setAttribute('aria-pressed', String(test(b))))
-    $(this.root, '.crazy').setAttribute('aria-pressed', String(this.crazy))
-    on('button[data-env]', (b) => b.dataset.env === this.env)
-    on('button[data-vehicle]', (b) => b.dataset.vehicle === this.vehicle)
-    on('button[data-mode]', (b) => b.dataset.mode === this.mode)
-    on('button[data-laps]', (b) => Number(b.dataset.laps) === this.laps)
-    const mine = savedTrack(this.crazy)
-    if ((this.track === 'mine' && !mine) || (this.track !== 'mine' && this.track !== 'random' && !PRESETS[Number(this.track)])) this.track = '0'
+    on('button[data-opt]', (b) => c[b.dataset.opt as Toggle])
+    on('button[data-env]', (b) => b.dataset.env === c.env)
+    on('button[data-vehicle]', (b) => b.dataset.vehicle === c.vehicle)
+    on('button[data-mode]', (b) => b.dataset.mode === c.mode)
+    on('button[data-laps]', (b) => Number(b.dataset.laps) === c.laps)
+    document.body.classList.toggle('tilt', c.tilt)
+    const mine = savedTrack(c.crazy)
+    if ((c.track === 'mine' && !mine) || (c.track !== 'mine' && c.track !== 'random' && !PRESETS[Number(c.track)])) c.track = '0'
     if (this.preview?.seed !== this.seed) this.preview = { seed: this.seed, cells: randomCells(this.seed, false) }
-    this.menu.dataset.mode = this.mode
-    const tiles = (mine ? [{ id: 'mine', name: 'My track', cells: mine }] : [])
-      .concat(PRESETS.map((p, i) => ({ id: String(i), name: p.name, cells: p.cells })))
-      .concat({ id: 'random', name: 'Random', cells: this.preview.cells })
-    const tracks = $(this.root, '.tracks')
-    tracks.style.setProperty('--cols', String(Math.ceil((tiles.length + 1) / 2)))
-    tracks.innerHTML =
-      tiles
-        .map(
-          (t) =>
-            `<button class="trk${t.id === 'random' ? ' rnd' : ''}" data-track="${t.id}" aria-pressed="${t.id === this.track}">${miniMap(t.cells)}<b>${t.name}</b>${t.id === 'random' ? '<span class="dice">&#127922;</span>' : ''}</button>`,
-        )
-        .join('') + `<button class="trk design"><span class="pen">&#9999;&#65039;</span><b>Design your own</b></button>`
+    this.menu.dataset.mode = c.mode
+    const tile = (id: string, name: string, cells: Cell[], extra = '') =>
+      `<button class="trk" data-track="${id}" aria-pressed="${id === c.track}">${miniMap(cells)}<b>${name}</b>${extra}</button>`
+    $(this.root, '.rnd-slot').innerHTML = tile('random', 'Random', this.preview.cells, '<span class="dice">&#127922;</span><small>Tap again for another</small>')
+    // 4 x 2: the presets, my track (or where it will go) and the designer.
+    $(this.root, '.tracks').innerHTML =
+      PRESETS.map((p, i) => tile(String(i), p.name, p.cells)).join('') +
+      (mine ? tile('mine', 'My track', mine) : `<button class="trk ghost"><span class="pen">&#10133;</span><b>My track</b></button>`) +
+      `<button class="trk design"><span class="pen">&#9999;&#65039;</span><b>Design your own</b></button>`
     // What was picked, under each step in the step bar.
+    const icons = (['crazy', 'traffic', 'damage'] as const)
+      .filter((k) => c[k])
+      .map((k) => TOGGLES[k].icon)
+      .join('')
     const picked: Record<Step, string> = {
-      mode: MODES[this.mode].name,
-      world: WORLDS[this.env].name,
-      vehicle: VEHICLES[this.vehicle].name,
-      options: this.crazy ? '&#9889; Crazy' : this.mode === 'race' ? `${this.laps} laps` : 'Normal',
+      mode: MODES[c.mode].name,
+      world: WORLDS[c.env].name,
+      vehicle: VEHICLES[c.vehicle].name,
+      options: [c.mode === 'race' ? `${c.laps} laps` : '', icons].filter(Boolean).join(' ') || 'Normal',
     }
     this.root.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => (b.innerHTML = picked[b.dataset.v as Step]))
   }
@@ -436,13 +527,20 @@ export class UI {
 
   /** The background drive behind the menu: started on load and when returning to the menu, never by choices. */
   private attract() {
-    this.game.start({ env: this.env, vehicle: this.vehicle, crazy: this.crazy, auto: true })
+    const { env, vehicle, crazy } = this.c
+    this.game.start({ env, vehicle, crazy, auto: true })
+  }
+
+  /** The chosen world, vehicle, mode and on/off options. */
+  private settings(): GameOptions {
+    const { env, vehicle, mode, crazy, traffic, damage } = this.c
+    return { env, vehicle, mode, crazy, traffic, damage }
   }
 
   /** Start from the menu with the chosen mode. */
   private begin() {
-    const o: GameOptions = { env: this.env, vehicle: this.vehicle, crazy: this.crazy, mode: this.mode }
-    if (this.mode === 'race') Object.assign(o, { laps: this.laps, circuit: circuitSamples(this.trackCells()) })
+    const o = this.settings()
+    if (o.mode === 'race') Object.assign(o, { laps: this.c.laps, circuit: circuitSamples(this.trackCells()) })
     this.startRace(o)
   }
 
@@ -451,8 +549,9 @@ export class UI {
     this.game.start(opts)
     this.shown = ''
     this.boosting = false
-    this.hudEl.classList.remove('boosting', 'flash', 'popping', 'lost', 'circuit', 'racing', 'counting', 'checkpoint', 'hurry', 'bonus')
-    this.hudEl.dataset.mode = opts.mode ?? 'free'
+    this.damage = 0
+    this.hudEl.classList.remove('boosting', 'flash', 'popping', 'lost', 'circuit', 'racing', 'counting', 'checkpoint', 'hurry', 'bonus', 'cheering', 'damaged', 'hurt')
+    this.hudEl.classList.toggle('traffic', !!opts.traffic)
     this.count.textContent = ''
     this.setState('race')
   }
@@ -462,8 +561,7 @@ export class UI {
     const rows = [...results].sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity))
     const rank = rows.findIndex((r) => r.player) + 1
     const won = rank === 1
-    this.results.classList.toggle('won', won)
-    this.results.classList.remove('cp')
+    this.results.className = 'panel' + (won ? ' won' : '')
     this.results.innerHTML = `
       ${won ? confetti() : ''}
       <h2>${won ? 'You won! &#127942;' : rank <= 3 ? `Great race! ${ordinal(rank)} place` : `You finished ${ordinal(rank)}`}</h2>
@@ -476,25 +574,31 @@ export class UI {
     this.setState('results')
   }
 
-  /** Checkpoint mode: a gate added `bonus` seconds. */
-  private checkpoint(bonus: number) {
-    const b = `+${Math.round(bonus)}s`
-    $(this.root, '.cp-bonus').textContent = b
-    this.cheer.innerHTML = `<b>Checkpoint!</b><span>${b}</span>`
-    this.retrigger('bonus')
+  /** Checkpoint mode: a gate added `bonus` seconds, or a new level started. Both in one frame share one cheer. */
+  private cheerUp(kind: 'bonus' | 'level', n: number) {
+    const ch = this.cheered
+    const now = performance.now()
+    ch[kind] = now
+    if (kind === 'bonus') {
+      ch.text = `+${Math.round(n)}s`
+      $(this.root, '.cp-bonus').textContent = ch.text
+      this.retrigger('bonus')
+    } else ch.n = n
+    const level = now - ch.level < 250
+    this.cheer.classList.toggle('lvl', level)
+    this.cheer.innerHTML = `<b>${level ? `Level ${ch.n}!` : 'Checkpoint!'}</b>${now - ch.bonus < 250 ? `<span>${ch.text}</span>` : ''}`
+    this.retrigger('cheering')
   }
 
   /** Checkpoint mode: the clock ran out. Best distance is kept per world. */
   private checkpointEnd(r: CheckpointResult) {
     if (this.state !== 'race') return
-    const env = this.game.options?.env ?? this.env
+    const env = this.game.options?.env ?? this.c.env
     const bests = load(BEST)
     const prev = bests[env] as CheckpointResult | undefined
     const record = !prev || r.distance > prev.distance
     if (record) store(BEST, { ...bests, [env]: r })
-    const miles = (m: number) => (m / MILE).toFixed(2)
-    this.results.classList.toggle('won', record)
-    this.results.classList.add('cp')
+    this.results.className = 'panel cp' + (record ? ' won' : '')
     this.results.innerHTML = `
       ${record ? confetti() : ''}
       <h2>Time&rsquo;s up! &#9201;&#65039;</h2>
@@ -508,12 +612,74 @@ export class UI {
     this.setState('results')
   }
 
+  /** Damage option: too many knocks ended the run (any mode). */
+  private wrecked(r: WreckResult) {
+    if (this.state !== 'race') return
+    this.results.className = 'panel cp wreck'
+    this.results.innerHTML = `
+      <h2>Wrecked! &#128165;</h2>
+      <p class="pb">Too many bumps &ndash; time for repairs!</p>
+      <div class="cp-sum">
+        <div class="cp-main"><b>${miles(r.distance)}</b><small>miles</small></div>
+        <div><b>${lapText(r.time)}</b><small>time</small></div>
+      </div>
+      <div class="row"><button class="big again">Play again</button><button class="alt tomenu2">Menu</button></div>`
+    this.setState('results')
+  }
+
+  /** Lifetime stats panel. */
+  private openStats() {
+    this.renderStats()
+    this.setState('stats')
+  }
+
+  private renderStats() {
+    clearTimeout(this.resetTimer)
+    const { data: d, average } = this.game.stats
+    const big = [
+      ['&#128739;&#65039;', miles(d.distance, 1), 'miles driven'],
+      ['&#9201;&#65039;', timeText(d.time), 'time driving'],
+      ['&#128663;', Math.round(average * MPH), 'mph average'],
+      ['&#128640;', Math.round(d.topSpeed * MPH), 'mph top speed'],
+    ]
+    const small = [
+      ['&#127937;', d.races, 'races'],
+      ['&#127942;', d.wins, 'wins'],
+      ['&#127894;&#65039;', d.podiums, 'podiums'],
+      ['&#128681;', d.bestCheckpoints, 'best gate run'],
+      ['&#128165;', d.crashes, 'crashes'],
+      ['&#128295;', d.wrecks, 'wrecks'],
+      ['&#128227;', d.honks, 'honks'],
+      ['&#9889;', d.powerUps, 'power-ups'],
+      ['&#8618;&#65039;', d.sideRoads, 'side roads'],
+    ]
+    const tiles = (list: (string | number)[][]) => list.map(([i, v, l]) => `<div><span>${i}</span><b>${v}</b><small>${l}</small></div>`).join('')
+    this.statsEl.innerHTML = `
+      <h2>My stats &#127942;</h2>
+      <div class="st-big">${tiles(big)}</div>
+      <div class="st-small">${tiles(small)}</div>
+      <div class="row"><button class="alt st-reset">Reset</button><button class="big st-done">Done</button></div>`
+  }
+
+  /** Reset needs a second tap within a few seconds. */
+  private resetStats(b: HTMLElement) {
+    if (b.classList.contains('sure')) {
+      this.game.stats.reset()
+      this.renderStats()
+      return
+    }
+    b.classList.add('sure')
+    b.textContent = 'Sure? Tap again'
+    this.resetTimer = window.setTimeout(() => this.renderStats(), 3000)
+  }
+
   private pause() {
     if (this.state !== 'race') return
     this.game.setPaused(true)
     this.setState('paused')
   }
 
+  /** The game holds the car for 3, 2, 1, GO (Hud.resuming). */
   private resume() {
     this.game.setPaused(false)
     this.setState('race')
@@ -534,7 +700,7 @@ export class UI {
     this.hudEl.classList.add(cls)
   }
 
-  /** 3-2-1-GO! in the big count element (race and checkpoint modes). */
+  /** 3-2-1-GO! in the big count element (race / checkpoint start, and after unpausing). */
   private countdown(n: number | null) {
     const c = n === null ? '' : n > 0 ? String(n) : 'GO!'
     if (c !== this.count.textContent) {
@@ -546,15 +712,16 @@ export class UI {
   }
 
   /** Wired to game.onHud; only touches the DOM when the displayed text changes. */
-  hud = ({ speed, distance, boosting, lap, lapTime, bestLap, wrongWay, race, checkpoint: cp }: Hud) => {
+  hud = ({ speed, distance, boosting, lap, lapTime, bestLap, wrongWay, race, checkpoint: cp, damage, resuming }: Hud) => {
     const m = String(Math.round(speed * MPH))
-    const d = (distance / MILE).toFixed(2)
+    const d = miles(distance)
     const lt = lapTime === undefined ? '' : lapText(lapTime)
     const rk = race ? `${race.position}/${race.of}/${race.lap}/${race.laps}/${race.countdown}` : ''
     const clock = cp ? clockText(cp.time) : ''
     const next = cp ? Math.max(0, Math.round(cp.next / 10) * 10) : 0
-    const ck = cp ? `${clock}/${cp.passed}/${next}/${cp.countdown}/${cp.over}` : ''
-    const key = `${m}|${d}|${lap ?? ''}|${lt}|${bestLap ?? ''}|${boosting}|${!!wrongWay}|${rk}|${ck}`
+    const ck = cp ? `${clock}/${cp.passed}/${next}/${cp.countdown}/${cp.over}/${cp.level}` : ''
+    const dm = damage === undefined ? '' : Math.round(damage * 100)
+    const key = `${m}|${d}|${lap ?? ''}|${lt}|${bestLap ?? ''}|${boosting}|${!!wrongWay}|${rk}|${ck}|${dm}|${resuming}`
     if (key === this.shown) return
     this.shown = key
     this.mph.textContent = m
@@ -570,15 +737,22 @@ export class UI {
     if (race) {
       this.place.innerHTML = `${ordinal(race.position)}<small> / ${race.of}</small>`
       this.raceLap.textContent = `Lap ${race.lap} / ${race.laps}`
-      this.countdown(race.countdown)
     }
     this.hudEl.classList.toggle('checkpoint', !!cp)
     if (cp) {
+      this.cpLevel.textContent = `Level ${cp.level}`
       this.cpTime.textContent = clock
       this.cpGates.innerHTML = `&#128681; ${cp.passed}`
       this.cpNext.textContent = `${next} m`
       this.hudEl.classList.toggle('hurry', cp.time < 5 && cp.countdown === null && !cp.over)
-      this.countdown(cp.countdown)
+    }
+    this.countdown(resuming ?? race?.countdown ?? cp?.countdown ?? null)
+    this.hudEl.classList.toggle('damaged', damage !== undefined)
+    if (damage !== undefined) {
+      if (damage > this.damage + 0.005) this.retrigger('hurt')
+      this.damage = damage
+      this.dmg.style.setProperty('--hp', `${Math.round((1 - damage) * 100)}%`)
+      this.dmg.dataset.lvl = damage < 0.45 ? 'ok' : damage < 0.75 ? 'warn' : 'bad'
     }
     if (boosting !== this.boosting) {
       this.boosting = boosting
