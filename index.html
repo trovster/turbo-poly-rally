@@ -26,7 +26,6 @@
     <meta name="twitter:image" content="__SITE_URL__assets/img/og-image.jpg" />
     <meta name="twitter:image:alt" content="Turbo Poly Rally: Low-poly, full throttle. A pink sports car leads a rally through colourful countryside, with the TPR icon in the bottom-right corner." />
     <link rel="canonical" href="__SITE_URL__" />
-    <link rel="icon" type="image/svg+xml" href="%BASE_URL%assets/ui/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%assets/ui/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%assets/ui/apple-touch-icon.png" />
     <link rel="apple-touch-startup-image" href="%BASE_URL%assets/startup/1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
@@ -64,16 +63,22 @@
     <link rel="manifest" href="%BASE_URL%site.webmanifest" />
     <style>
       html, body { margin: 0; height: 100%; background: #3b2a6b; }
-      /* flat colour + icon dead centre: continues straight on from the iOS launch image (scripts/startup-images.py) */
-      #splash { position: fixed; inset: 0; z-index: 99; background: #3b2a6b; color: #fbf3e4; font: 800 20px ui-rounded, system-ui, sans-serif; transition: opacity 0.3s; }
-      #splash img { position: absolute; left: 50%; top: 50%; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 26px; animation: splash-pulse 1.2s ease-in-out infinite alternate; }
-      #splash span { position: absolute; left: 0; right: 0; top: calc(50% + 80px); text-align: center; opacity: 0.8; }
-      @keyframes splash-pulse { to { transform: scale(1.06); } }
+      #splash { position: fixed; inset: 0; z-index: 99; background: #3b2a6b; transition: opacity 0.3s; }
+      /* the logo (assets/ui/logo*.webp), shared with the rotate screen (src/ui/UI.ts). Loading uses the blank-ribbon one: the progress bar sits where the tagline goes. */
+      .logo { position: relative; width: min(80vw, 440px, 120vh); aspect-ratio: 1157 / 553; }
+      .logo img { display: block; width: 100%; height: 100%; }
+      .logo-bar { position: absolute; left: 11.92%; top: 77.29%; width: 61.42%; height: 5.07%; border-radius: 3px; background: #ffffff33; overflow: hidden; transform: rotate(-5.09deg) skewX(-30deg); }
+      .logo-bar i { display: block; width: 0; height: 100%; background: #ffd23f; transition: width 6s cubic-bezier(0.1, 0.7, 0.2, 1); }
+      /* dead centre: continues straight on from the iOS launch image (scripts/startup-images.py) */
+      #splash .logo { position: absolute; left: 50%; top: 50%; translate: -46% -50%; } /* the lockup's weight sits left of its box: nudge right to look centred */
+      #splash img { animation: splash-pulse 1.2s ease-in-out infinite alternate; }
+      @keyframes splash-pulse { to { transform: scale(1.03); } }
     </style>
     <title>Turbo Poly Rally (TPR) – An Arcade Racing Game.</title>
   </head>
   <body>
-    <div id="splash"><img src="%BASE_URL%assets/ui/icon-192.png" alt="" /><span>Loading…</span></div>
+    <div id="splash" role="status" aria-label="Loading"><div class="logo"><img src="%BASE_URL%assets/ui/logo-blank.webp" alt="Turbo Poly Rally" /><span class="logo-bar"><i id="splash-fill"></i></span></div></div>
+    <script>requestAnimationFrame(function () { requestAnimationFrame(function () { document.getElementById('splash-fill').style.width = '88%' }) })</script>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

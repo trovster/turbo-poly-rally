@@ -80,7 +80,7 @@ export class Designer {
       <div class="d-bar">
         <div class="d-group"><button class="chip d-undo">&#8630; Undo</button><button class="chip d-clear">Clear</button></div>
         <div class="d-group"><button class="chip d-preset">&#10024; Try a track</button></div>
-        <div class="d-group"><button class="start d-race" disabled>Race! &#127937;</button></div>
+        <div class="d-group"><button class="start d-race" disabled>Race!</button></div>
       </div>`
     parent.append(this.el)
     const q = <T extends HTMLElement>(s: string) => this.el.querySelector(s) as T

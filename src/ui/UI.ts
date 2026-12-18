@@ -58,6 +58,9 @@ const miniMap = (cells: Cell[]) => {
   return `<svg viewBox="${x0} ${y0} ${w} ${h}" aria-hidden="true"><polygon points="${pts}" fill="none" stroke="#fff" stroke-width="0.95" stroke-linejoin="round"/><polygon points="${pts}" fill="none" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/></svg>`
 }
 
+/** The logo with its tagline (the loading screen in index.html uses logo-blank.webp, with a progress bar in the ribbon). */
+const logo = `<div class="logo"><img src="${import.meta.env.BASE_URL}assets/ui/logo.webp" alt="Turbo Poly Rally (TPR)" /></div>`
+
 const ASSETS = import.meta.env.BASE_URL + 'assets/img/'
 
 const WORLDS: Record<EnvKind, { name: string; img: string }> = {
@@ -148,7 +151,6 @@ export class UI {
   private seed = Math.floor(Math.random() * 1e9)
   private preview?: { seed: number; cells: Cell[] }
   private trackMarkup = ''
-  private randomMarkup = ''
   private designer: Designer
   private showroom: Showroom
   private radar: RaceRadar
@@ -293,7 +295,7 @@ export class UI {
     const toggles = (Object.keys(TOGGLES) as Toggle[])
       .map(
         (k) =>
-          `<button class="toggle" data-opt="${k}" aria-pressed="false"><span class="ti">${TOGGLES[k].icon}</span><span class="tt"><b>${TOGGLES[k].name}</b><small>${TOGGLES[k].blurb}</small></span><span class="sw"><i></i></span></button>`,
+          `<button class="toggle" data-opt="${k}" aria-pressed="false" title="${TOGGLES[k].blurb}"><span class="ti">${TOGGLES[k].icon}</span><b>${TOGGLES[k].name}</b><span class="sw"><i></i></span></button>`,
       )
       .join('')
     const laps = LAPS.map((n) => `<button class="chip lapchip" data-laps="${n}" aria-pressed="false">${n}</button>`).join('')
@@ -311,11 +313,8 @@ export class UI {
               <div class="condition-group"><span>Time</span><button data-night="false">Day</button><button data-night="true">Night</button></div>
               <div class="condition-group"><button class="sound-toggle" aria-pressed="true">Sound on</button></div>
             </div>
-            <div class="opt-top">
-              <div class="toggles">${toggles}</div>
-              <div class="laps"><span class="lbl">Laps</span><span class="lapset">${laps}</span></div>
-              <div class="rnd-slot"></div>
-            </div>
+            <div class="toggles">${toggles}</div>
+            <div class="laps"><span class="lbl">Laps</span><span class="lapset">${laps}</span></div>
             <div class="tracks"></div>
             <p class="toast" aria-live="polite"></p>
           </div>
@@ -332,7 +331,6 @@ export class UI {
           <div class="racebox"><b class="place">1st</b><span class="rlap">Lap 1 / 3</span></div>
           <div class="cpbox"><small class="cp-lvl">Level 1</small><b class="cp-time">0.0</b><span class="cp-info"><span class="cp-gates"></span><span class="cp-next"></span></span><b class="cp-bonus"></b></div>
           <div class="dmg" data-lvl="ok"><span>&#128295;</span><span class="dbar"><i></i></span></div>
-          <div class="badge">&#128652; Traffic</div>
         </div>
         <div class="count" aria-live="polite"></div>
         <div class="cheer" aria-live="polite"></div>
@@ -352,7 +350,7 @@ export class UI {
         <div class="row"><button class="alt restart">Restart ${kbd('R')}</button><button class="alt tomenu">Menu ${kbd('M')}</button></div>
         <button class="chip sound-toggle" aria-pressed="true">Sound on</button>
       </div></section>
-      <section class="rotate"><img class="logo" src="${import.meta.env.BASE_URL}assets/ui/icon-192.png" alt="Turbo Poly Rally (TPR)" /><div class="phone">&#128241;</div><h2>Turn your device sideways</h2><p>Turbo Poly Rally is played in landscape.</p><small>Nothing happens? Switch off rotation lock in Control Centre.</small></section>`
+      <section class="rotate">${logo}<div class="phone">&#128241;</div><h2>Turn your device.</h2><p>Turbo Poly Rally is played in landscape.</p><small>Nothing happens? Switch off rotation lock in Control Centre.</small></section>`
   }
 
   private wire() {
@@ -372,13 +370,15 @@ export class UI {
     $(this.root, '.s-options').addEventListener('click', (e) => {
       const t = (e.target as HTMLElement).closest<HTMLElement>('.trk')
       if (!t) return
-      if (t.dataset.track === undefined) {
+      const id = t.dataset.track
+      // Design your own: tap to pick the saved design (or start one); tap it again to edit.
+      if (id === undefined || (id === 'mine' && this.c.track === 'mine')) {
         this.setState('design')
         this.designer.open()
       } else {
         // Tapping the chosen Random tile rolls a new track.
-        if (t.dataset.track === 'random' && this.c.track === 'random') this.seed = Math.floor(Math.random() * 1e9)
-        this.choose({ track: t.dataset.track })
+        if (id === 'random' && this.c.track === 'random') this.seed = Math.floor(Math.random() * 1e9)
+        this.choose({ track: id })
       }
     })
     this.root.querySelectorAll<HTMLElement>('[data-c]').forEach((b) => this.input.bind(b, b.dataset.c as never))
@@ -545,15 +545,15 @@ export class UI {
     if ((c.track === 'mine' && !mine) || (c.track !== 'mine' && c.track !== 'random' && !PRESETS[Number(c.track)])) c.track = '0'
     if (this.preview?.seed !== this.seed) this.preview = { seed: this.seed, cells: randomCells(this.seed, false) }
     if (this.menu.dataset.mode !== c.mode) this.menu.dataset.mode = c.mode
-    const tile = (id: string, name: string, cells: Cell[], extra = '') =>
-      `<button class="trk" data-track="${id}" aria-pressed="${id === c.track}">${miniMap(cells)}<b>${name}</b>${extra}</button>`
-    const random = tile('random', 'Random', this.preview.cells, '<span class="dice">&#127922;</span><small>Tap again for another</small>')
-    if (random !== this.randomMarkup) $(this.root, '.rnd-slot').innerHTML = this.randomMarkup = random
-    // 4 x 2: the presets, my track (or where it will go) and the designer.
+    const tile = (id: string, name: string, cells: Cell[], extra = '', cls = '') =>
+      `<button class="trk ${cls}" data-track="${id}" aria-pressed="${id === c.track}">${miniMap(cells)}<b>${name}</b>${extra}</button>`
+    // 4 x 2: the presets, Random, and Design your own (which holds your saved design once there is one).
     const tracks =
       PRESETS.map((p, i) => tile(String(i), p.name, p.cells)).join('') +
-      (mine ? tile('mine', 'My track', mine) : `<button class="trk ghost"><span class="pen">&#10133;</span><b>My track</b></button>`) +
-      `<button class="trk design"><span class="pen">&#9999;&#65039;</span><b>Design your own</b></button>`
+      tile('random', 'Random', this.preview.cells, '<span class="dice">&#127922;</span><small>Tap again for another</small>') +
+      (mine
+        ? tile('mine', 'Design your own', mine, '<small>Tap again to edit</small>', 'design')
+        : `<button class="trk design"><span class="pen">&#9999;&#65039;</span><b>Design your own</b></button>`)
     if (tracks !== this.trackMarkup) $(this.root, '.tracks').innerHTML = this.trackMarkup = tracks
     // What was picked, under each step in the step bar.
     const icons = (['crazy', 'traffic', 'damage'] as const)
@@ -604,7 +604,6 @@ export class UI {
     this.boosting = false
     this.damage = 0
     this.hudEl.classList.remove('boosting', 'flash', 'popping', 'lost', 'circuit', 'racing', 'counting', 'checkpoint', 'hurry', 'bonus', 'cheering', 'damaged', 'hurt')
-    this.hudEl.classList.toggle('traffic', !!opts.traffic)
     this.count.textContent = ''
     this.setState('race')
   }
@@ -709,9 +708,8 @@ export class UI {
     const tiles = (list: (string | number)[][]) => list.map(([i, v, l]) => `<div><span>${i}</span><b>${v}</b><small>${l}</small></div>`).join('')
     this.statsEl.innerHTML = `
       <h2>My stats &#127942;</h2>
-      <div class="st-big">${tiles(big)}</div>
-      <div class="st-small">${tiles(small)}</div>
-      <div class="row"><button class="alt st-reset">Reset</button><button class="big st-done">Done</button></div>`
+      <div class="st-scroll"><div class="st-big">${tiles(big)}</div><div class="st-small">${tiles(small)}</div></div>
+      <div class="row"><button class="alt st-reset m-back">Reset</button><button class="start st-done m-next">Done</button></div>`
   }
 
   /** Reset needs a second tap within a few seconds. */

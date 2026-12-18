@@ -18,11 +18,13 @@ Make only these three changes to Image 1:
 
 Keep everything else unchanged: the large "TURBO POLY RALLY" title at upper left, title styling and placement, pink sports car, blue pickup, orange motorbike, chequered arch, winding road, sheep, flowers, town, Dock Tower, hedges and warm sunset palette. Preserve the composition and low-poly illustration style. Do not add other text or watermarks.
 
+## Logo
+
+`public/assets/ui/logo.webp` is the title lockup lifted from the social card (colour-keyed off the sky, 1157 × 553, transparent). `logo-blank.webp` is the same with the tagline painted out of the ribbon. The loading screen (`#splash` in `index.html`) and the iOS launch images use the blank one, with the progress bar drawn in the ribbon; the rotate screen uses the full one.
+
 ## App icons
 
-The code-native source is `public/assets/ui/favicon.svg`: cream TPR lettering on a pink speed stripe, a purple background and a yellow rally underline. Paths define the letters so the mark does not depend on installed fonts. The social card uses this same mark without the outer purple background tile.
-
-PNG exports:
+The pink sports car from the social card, cut out on a plain `#3b2a6b` background. Square and full-bleed: iOS and Android apply their own corner masks.
 
 - `public/assets/ui/favicon-32.png`: browser favicon.
 - `public/assets/ui/icon-192.png`: app icon.

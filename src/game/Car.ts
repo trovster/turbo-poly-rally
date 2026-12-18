@@ -33,6 +33,7 @@ export const STATS: Record<VehicleKind, Stats> = {
 const REVERSE = 8
 /** Scenery is placed for a car half-width of about 1.1 m at roadsideLimit: the wall is this far beyond it. */
 const WALL = 1.1
+const TURN_DRAG = 0.45 // fraction of speed shed per radian turned
 const ASSIST = 0.5 // gentle self-straightening when not steering, on the road
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -175,6 +176,8 @@ export class Car {
     const speedFactor = clamp(Math.abs(this.v) / 6, 0, 1) * (1 - 0.35 * clamp(this.v / st.topSpeed, 0, 1))
     const yawRate = c.steer * st.steer * speedFactor * Math.sign(this.v || 1) * (hand ? 1.3 : 1)
     this.phi = wrap(this.phi + yawRate * dt)
+    // Tight turns scrub speed: more steering at more speed sheds more of it.
+    this.v -= this.v * Math.min(1, Math.abs(yawRate) * TURN_DRAG * dt)
     if (c.steer === 0 && onRoad && this.v > 3 && !hand) this.phi -= this.phi * ASSIST * dt
 
     // Sideways grip: travel direction gradually catches up with facing (a gentle drift).

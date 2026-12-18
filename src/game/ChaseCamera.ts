@@ -8,6 +8,8 @@ const HEIGHT = 2.8
 export class ChaseCamera {
   camera: FreeCamera
   private pos: Vector3
+  /** camera offset from the car: smoothed, so the camera itself never lags behind the car's speed */
+  private off = new Vector3()
   private up = new Vector3(0, 1, 0)
   private dir = new Vector3(0, 0, 1)
   private shakeAmount = 0
@@ -32,8 +34,10 @@ export class ChaseCamera {
     this.dir = Vector3.Lerp(this.dir, car.forward, ease(5)).normalize()
     this.up = Vector3.Lerp(this.up, car.up, ease(6)).normalize()
     const speed = car.speed / car.topSpeed
-    const target = car.position.subtract(this.dir.scale(DIST + speed * 2.5)).addInPlace(this.up.scale(HEIGHT - speed * 0.4))
-    this.pos = dt === 0 ? target : Vector3.Lerp(this.pos, target, ease(10))
+    const offset = this.dir.scale(-(DIST + speed * 1.2)).addInPlace(this.up.scale(HEIGHT - speed * 0.4))
+    if (dt === 0) this.off.copyFrom(offset)
+    else Vector3.LerpToRef(this.off, offset, ease(10), this.off)
+    this.pos = car.position.add(this.off)
     this.camera.position.copyFrom(this.pos)
     if (this.shakeAmount > 0.01) {
       const a = this.shakeAmount * 0.35

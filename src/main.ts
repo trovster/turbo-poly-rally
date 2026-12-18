@@ -15,11 +15,15 @@ const game = new Game(canvas, input)
 const ui = new UI(game, input)
 game.onHud = ui.hud
 
-// Loading screen (inline in index.html): fade it out once the first frames are up.
+// Loading screen (inline in index.html): its bar creeps along while loading; fill it and fade out once the first frames are up.
 const splash = document.getElementById('splash')
+const fill = document.getElementById('splash-fill')
 requestAnimationFrame(() => requestAnimationFrame(() => {
-  splash?.style.setProperty('opacity', '0')
-  setTimeout(() => splash?.remove(), 350)
+  if (fill) Object.assign(fill.style, { transition: 'width 0.2s ease-out', width: '100%' })
+  setTimeout(() => {
+    splash?.style.setProperty('opacity', '0')
+    setTimeout(() => splash?.remove(), 350)
+  }, 250)
 }))
 
 // Dev shortcuts: ?menu=vehicle opens the menu at a step;
