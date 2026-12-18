@@ -26,11 +26,11 @@ export class ChaseCamera {
     this.dir = Vector3.Lerp(this.dir, car.forward, ease(5)).normalize()
     this.up = Vector3.Lerp(this.up, car.up, ease(6)).normalize()
     const speed = car.speed / car.topSpeed
-    const target = car.position.subtract(this.dir.scale(DIST + speed * 1.5)).addInPlace(this.up.scale(HEIGHT))
+    const target = car.position.subtract(this.dir.scale(DIST + speed * 2.5)).addInPlace(this.up.scale(HEIGHT - speed * 0.4))
     this.pos = dt === 0 ? target : Vector3.Lerp(this.pos, target, ease(10))
     this.camera.position.copyFrom(this.pos)
     this.camera.upVector.copyFrom(this.up)
     this.camera.setTarget(car.position.add(this.up.scale(1.2)).addInPlace(this.dir.scale(4)))
-    this.camera.fov += (0.85 + speed * 0.3 + (car.boost > 0 ? 0.12 : 0) - this.camera.fov) * ease(3)
+    this.camera.fov += (0.82 + speed * 0.4 + (car.boost > 0 ? 0.14 : 0) - this.camera.fov) * ease(3)
   }
 }
