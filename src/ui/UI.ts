@@ -235,6 +235,7 @@ export class UI {
     this.showroom = new Showroom(
       game.engine,
       [...this.root.querySelectorAll<HTMLElement>('.veh')].map((b) => ({ el: $(b, '.view'), kind: b.dataset.vehicle as VehicleKind })),
+      $(this.root, '.m-body'),
     )
     this.game.onPickup = (kind) => {
       $(this.root, '.pop').textContent = kind === 'repair' ? '+35% health' : kind === 'ghost' ? 'Ghost mode!' : '⚡'
@@ -347,7 +348,7 @@ export class UI {
         <div class="row"><button class="alt restart">Restart ${kbd('R')}</button><button class="alt tomenu">Menu ${kbd('M')}</button></div>
         <button class="chip sound-toggle" aria-pressed="true">Sound on</button>
       </div></section>
-      <section class="rotate"><div class="panel"><div class="phone">&#128241;</div><h2>Turn your iPad sideways</h2><p>Turbo Poly Rally is played in landscape.</p></div></section>`
+      <section class="rotate"><img class="logo" src="${import.meta.env.BASE_URL}assets/ui/icon-192.png" alt="Turbo Poly Rally (TPR)" /><div class="phone">&#128241;</div><h2>Turn your device sideways</h2><p>Turbo Poly Rally is played in landscape.</p><small>Nothing happens? Switch off rotation lock in Control Centre.</small></section>`
   }
 
   private wire() {

@@ -162,7 +162,9 @@ export class Game {
     this.engine = new Engine(canvas, true, { stencil: false, powerPreference: 'high-performance' }, false)
     // Cap render resolution: iPads have DPR 2, rendering at 1.5x keeps it sharp but cheaper.
     this.engine.setHardwareScalingLevel(1 / Math.min(devicePixelRatio, 1.5))
+    // The canvas can change size without a window resize (home-screen app, rotation, toolbars): follow the element.
     addEventListener('resize', () => this.engine.resize())
+    new ResizeObserver(() => this.engine.resize()).observe(canvas)
     this.engine.runRenderLoop(() => this.frame())
   }
 
