@@ -1,6 +1,6 @@
 # Turbo Poly Rally artwork
 
-Turbo Poly Rally (TPR) uses the tagline **Low-poly, full throttle.**
+Turbo Poly Rally uses the tagline **Low-poly, full throttle.**
 
 The social card was refined with the built-in imagegen tool, retaining the existing low-poly racing illustration. Its generated original remains in the tool's output directory; the production copy is resized and compressed into `public/assets/img/og-image.jpg` (1200 × 630). The tagline stands alone beneath the title. The favicon mark sits over the bottom-right grass with its outer purple tile removed.
 

@@ -59,7 +59,7 @@ const miniMap = (cells: Cell[]) => {
 }
 
 /** The logo with its tagline (the loading screen in index.html uses logo-blank.webp, with a progress bar in the ribbon). */
-const logo = `<div class="logo"><img src="${import.meta.env.BASE_URL}assets/ui/logo.webp" alt="Turbo Poly Rally (TPR)" /></div>`
+const logo = `<div class="logo"><img src="${import.meta.env.BASE_URL}assets/ui/logo.webp" alt="Turbo Poly Rally" /></div>`
 
 const ASSETS = import.meta.env.BASE_URL + 'assets/img/'
 
@@ -304,7 +304,7 @@ export class UI {
         <nav class="steps">${steps}</nav>
         <button class="st-btn" aria-label="My stats" title="My stats">&#127942;</button>
         <div class="m-body">
-          <div class="step s-mode"><h1 aria-label="Turbo Poly Rally (TPR)">Turbo Poly Rally</h1><div class="modes">${modes}</div></div>
+          <div class="step s-mode"><h1 aria-label="Turbo Poly Rally">Turbo Poly Rally</h1><div class="modes">${modes}</div></div>
           <div class="step s-world">${worlds}</div>
           <div class="step s-vehicle">${vehicles}</div>
           <div class="step s-options">

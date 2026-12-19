@@ -4,7 +4,7 @@
 
 **Low-poly, full throttle.**
 
-Turbo Poly Rally (TPR) is a Babylon.js arcade racer through colourful low-poly worlds. Run `npm ci` and `npm run dev` with Node 24 (`.nvmrc`). `npm test` checks gameplay regressions; `npm run build` runs TypeScript and produces `dist/`.
+Turbo Poly Rally is a Babylon.js arcade racer through colourful low-poly worlds. Run `npm ci` and `npm run dev` with Node 24 (`.nvmrc`). `npm test` checks gameplay regressions; `npm run build` runs TypeScript and produces `dist/`.
 
 Arrow keys / WASD drive, Space is the handbrake, H sounds the horn, L toggles headlights, F holds brighter beams, and P pauses. Sound is on by default. Switch all sounds on or off in Options or at the bottom of the pause menu; the preference is saved between visits.
 
