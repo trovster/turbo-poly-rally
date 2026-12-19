@@ -8,6 +8,7 @@ const SPACING = 1000 // metres between gates
 const COUNTDOWN = 3
 const PER_LEVEL = 3 // gates per level
 const WALL = 1.1 // as Car: the roadside wall is this far beyond roadsideLimit
+const CLEAR = 24 // metres a gate keeps from a boost pad, ramp or loop (a loop's circle reaches ~15 m either side of its mouth)
 
 /** Level 1, 2, 3...: a new one every PER_LEVEL gates. */
 const levelOf = (passed: number) => 1 + Math.floor(passed / PER_LEVEL)
@@ -74,12 +75,14 @@ export class Checkpoints {
     return this.time <= 0
   }
 
-  /** The first s at or after `s` where a gate can stand: not on a boost pad or loop. */
+  /** The first s at or after `s` where a gate can stand: CLEAR metres either way from any boost pad, ramp or loop. */
   private clear(s: number) {
     for (;;) {
       // Gates sit beyond the rendered sections; frameAt alone extrapolates past generated samples.
-      this.road.generateTo(s + 12)
-      if (![0, 6, 12].some((o) => this.road.frameAt(s + o).feature)) return s
+      this.road.generateTo(s + CLEAR)
+      let hit = false
+      for (let o = -CLEAR; o <= CLEAR && !hit; o += 6) hit = !!this.road.frameAt(s + o).feature
+      if (!hit) return s
       s += 6
     }
   }

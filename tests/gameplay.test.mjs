@@ -198,6 +198,30 @@ test('boost pads use both lanes', () => {
   } finally { engine.dispose() }
 })
 
+test('checkpoint gates stand clear of loops', async () => {
+  const { Checkpoints } = await server.ssrLoadModule('/src/game/Checkpoints.ts')
+  const { engine, road } = world({ crazy: true })
+  try {
+    const clear = s => Checkpoints.prototype.clear.call({ road }, s)
+    road.generateTo(30000)
+    // The parts of loops low enough to hit a gate (posts and banner reach ~9.6 m).
+    const low = road.samples.filter(p => p.feature === 'loop' && p.pos.y < 10.5)
+    assert(low.length)
+    const half = 8 + 1.1 + 0.5 // as Checkpoints, for a roadside limit of 8
+    for (let s = 1000; s < 28000; s += 37) {
+      const f = road.frameAt(clear(s))
+      for (const q of low) {
+        // Horizontal distance from the loop's centre line to the gate, which spans the road at f.
+        const dx = q.pos.x - f.pos.x, dz = q.pos.z - f.pos.z
+        const along = dx * f.right.x + dz * f.right.z
+        const across = Math.abs(dx * f.tangent.x + dz * f.tangent.z)
+        const gap = Math.abs(along) <= half ? across : Math.hypot(across, Math.abs(along) - half)
+        assert(gap > HALF_WIDTH, `gate at ${s} is ${gap.toFixed(1)} m from a loop`)
+      }
+    }
+  } finally { engine.dispose() }
+})
+
 test('countryside scenery stays off the road around loops', async () => {
   const { Countryside } = await server.ssrLoadModule('/src/world/Countryside.ts')
   const engine = new NullEngine()

@@ -35,11 +35,11 @@ function blob(r: number, x: number, y: number, z: number, sy = 1, sub = 2, sx = 
   return xf(m, x, y, z, 0, 0, 0, sx, sy, sz)
 }
 
-/** Pitched roof (or gable wall) along x: ridge `rise` above y, eaves `depth` apart. The lower half hides inside the walls. */
+/** Pitched roof (or gable wall) along x: a triangular prism, eaves `depth` apart at y, ridge `rise` above. */
 function gable(len: number, depth: number, rise: number, x: number, y: number, z: number, ry = 0): Mesh {
-  const s = depth / Math.SQRT2
-  const m = xf(MeshBuilder.CreateBox('g', { width: len, height: s, depth: s }), 0, 0, 0, Math.PI / 4)
-  return xf(m, x, y, z, 0, ry, 0, 1, rise / (depth / 2), 1)
+  // A 3-sided cylinder is a triangular prism: lay it along x with a corner up and its base at 0, then stretch.
+  const m = xf(MeshBuilder.CreateCylinder('g', { height: len, diameter: 2, tessellation: 3 }), 0, 0.5, 0, 0, 0, Math.PI / 2)
+  return xf(m, x, y, z, 0, ry, 0, 1, rise / 1.5, depth / Math.sqrt(3))
 }
 
 /** Per-face brightness jitter plus a warm lift on upward faces: the faceted, sun-kissed postcard look. */
