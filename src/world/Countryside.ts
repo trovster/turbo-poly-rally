@@ -88,6 +88,7 @@ export class Countryside implements Environment {
   private mine: Seg[] = [] // this road near the section
   private others: Seg[] = [] // other roads near the section, including side roads about to be built
   private lim: Record<number, number[]> = {} // per side, per sample: how far out the ground is still ours
+  private mask: boolean[] = [] // per sample: near a loop-the-loop, where the ground stand-ins run sideways across the road
 
   setup(scene: Scene) {
     this.ground = createBase(scene, { ...POSTCARD, ground: hex('#86a84c'), hemiGround: hex('#7c6c50') })
@@ -107,6 +108,8 @@ export class Countryside implements Environment {
     this.r = section.rand
     const r = this.r
     const n = section.samples.length
+    const isLoop = (i: number) => section.road.sample(section.index * PER + i).feature === 'loop'
+    this.mask = Array.from({ length: n }, (_, i) => [-4, -2, 0, 2, 4].some((k) => isLoop(i + k)))
     this.rows = []
     for (let i = 0; i < n; i += 2) this.rows.push(i)
     if (this.rows[this.rows.length - 1] !== n - 1) this.rows.push(n - 1)
@@ -141,11 +144,11 @@ export class Countryside implements Environment {
         const gap = !village && s1 - s0 >= 8 && r() < 0.45 ? s0 + 2 + Math.floor(r() * Math.max(1, s1 - s0 - 6)) : -10
         const furniture = village && s1 - s0 >= 6 && r() < 0.7 ? s0 + 2 + Math.floor(r() * Math.max(1, s1 - s0 - 4)) : -10
         const barrier = this.barrier(side, s0, s1, village, (i) => i === gap || i === gap + 1 || i === furniture)
-        if (gap >= 0) {
+        if (gap >= 0 && !this.mask[gap + 1]) {
           const smp = section.samples[gap + 1]
           this.putAt(props.gate, smp.pos.add(smp.right.scale(side * (EDGE + barrier / 2))), smp.right, side, 1.15)
         }
-        if (furniture >= 0) {
+        if (furniture >= 0 && !this.mask[furniture]) {
           const item = [props.postbox, props.bench, props.phonebox][Math.floor(r() * 3)]
           const smp = section.samples[furniture]
           const mid = smp.pos.add(section.samples[furniture + 1].pos).scale(0.5)
@@ -482,7 +485,7 @@ export class Countryside implements Environment {
       const kind = k < 18 ? 'parsley' : k < 60 ? 'flower' : 'tuft'
       const near = village ? HALF_WIDTH + 2.8 : HALF_WIDTH + 0.9
       const d = kind === 'parsley' ? EDGE - 0.2 - r() * 0.5 : near + r() * (EDGE - near - 0.3)
-      if (d > Math.min(lim[i], lim[i + 1]) - 0.3) continue
+      if (this.mask[i] || d > Math.min(lim[i], lim[i + 1]) - 0.3) continue
       const base = Vector3.Lerp(p.pos, samples[i + 1].pos, r()).addInPlace(p.right.scale(side * d))
       const at = (w: number, h: number) => base.add(p.right.scale(w)).addInPlaceFromFloats(0, h, 0)
       if (kind === 'tuft') {

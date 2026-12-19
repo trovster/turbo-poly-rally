@@ -14,11 +14,11 @@ const levelOf = (passed: number) => 1 + Math.floor(passed / PER_LEVEL)
 
 /**
  * Seconds a gate is worth: the time to drive SPACING at 55% of top speed, 3s less each level, never below the time
- * at 92% of top speed. That floor is only reachable with a near-perfect run (flat out, clean lines, boost pads), so
- * everyone else runs out eventually.
+ * at 92% of top speed (101% in crazy mode, where boost pads and power-ups carry you past top speed). That floor is
+ * only reachable with a near-perfect run (flat out, clean lines, boosts), so everyone else runs out eventually.
  */
-const bonus = (car: Car, passed: number) =>
-  Math.max(Math.round(SPACING / (car.topSpeed * 0.92)), Math.round(SPACING / (car.topSpeed * 0.55)) - 3 * (levelOf(passed) - 1))
+const bonus = (car: Car, passed: number, crazy: boolean) =>
+  Math.max(Math.round(SPACING / (car.topSpeed * (crazy ? 1.01 : 0.92))), Math.round(SPACING / (car.topSpeed * 0.55)) - 3 * (levelOf(passed) - 1))
 
 /** Checkpoint mode: race the clock down an endless road; each gate you drive through adds time. */
 export class Checkpoints {
@@ -44,7 +44,7 @@ export class Checkpoints {
     this.road = road
     this.car = car
     this.start = car.s
-    this.time = bonus(car, 0) + 5
+    this.time = bonus(car, 0, road.crazy) + 5
     const half = roadsideLimit + WALL + 0.5
     const source = gateMesh(scene, half)
     const sign = signMesh(scene, Math.min(13, half * 2 - 3))
@@ -101,7 +101,7 @@ export class Checkpoints {
         const level = levelOf(this.passed)
         this.passed++
         // Measured after counting the gate, so the one that starts a new level already pays that level's bonus.
-        const add = bonus(this.car, this.passed)
+        const add = bonus(this.car, this.passed, this.road.crazy)
         this.time += add
         if (levelOf(this.passed) > level) this.onLevel?.(levelOf(this.passed))
         // The passed gate leapfrogs to become the one after next.

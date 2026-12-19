@@ -38,6 +38,8 @@ export interface Sample {
   feature?: string
   /** Height of a take-off ramp above the ordinary road surface. */
   ramp?: number
+  /** boost pads: the lane with the chevrons, -1 left (default) or 1 right */
+  lane?: -1 | 1
   /** junction mouth on this side of the road: -1 left, 1 right, 2 both */
   junction?: -1 | 1 | 2
   /** for loop samples: the ground-level stand-in that scenery decorates around */
@@ -94,6 +96,7 @@ interface Step {
   lateral: number
   feature?: string
   ramp?: number
+  lane?: -1 | 1
   junction?: -1 | 1 | 2
   centre?: boolean
 }
@@ -182,7 +185,7 @@ export class RandomTrack {
 
   private queueFeature() {
     this.straight(6)
-    this.straight(5, { feature: 'boost' })
+    this.straight(5, { feature: 'boost', lane: this.rand() < 0.5 ? -1 : 1 })
     this.straight(5)
     const stunt = this.rand()
     if (stunt < 0.45) {
@@ -336,7 +339,7 @@ export class Path {
       const last = this.samples[this.samples.length - 1]
       if (last) this.pos.addInPlace(last.tangent.add(tangent).scale(STEP / 2)).addInPlace(right.scale(g.lateral))
       const s = last ? last.s + STEP : 0
-      const sample: Sample = { s, pos: this.pos.clone(), tangent, right, up, curvature: g.curvature, feature: g.feature, ramp: g.ramp, junction: g.junction }
+      const sample: Sample = { s, pos: this.pos.clone(), tangent, right, up, curvature: g.curvature, feature: g.feature, ramp: g.ramp, lane: g.lane, junction: g.junction }
       if (g.centre && g.junction) {
         for (const side of g.junction === 2 ? ([-1, 1] as const) : [g.junction]) this.junctions.push({ s, index: this.end, side })
       }
@@ -378,6 +381,7 @@ export class Path {
       up: Vector3.Cross(tangent, right).normalize(),
       curvature: a.curvature + (b.curvature - a.curvature) * t,
       feature: t < 0.5 ? a.feature : b.feature,
+      lane: t < 0.5 ? a.lane : b.lane,
       rampHeight: (a.ramp ?? 0) + ((b.ramp ?? 0) - (a.ramp ?? 0)) * t,
     }
   }
@@ -757,8 +761,9 @@ export class Road {
         }
       }
       if (a.feature === 'boost') {
-        // one forward-pointing chevron per sample, alternating colours
-        const p = (t: number, d: number) => Vector3.Lerp(strips.point(i, d, 0.04), strips.point(i + 1, d, 0.04), t)
+        // one forward-pointing chevron per sample, alternating colours, in the pad's lane
+        const m = -(a.lane ?? -1)
+        const p = (t: number, d: number) => Vector3.Lerp(strips.point(i, d * m, 0.04), strips.point(i + 1, d * m, 0.04), t)
         const c = Math.round(a.s / path.step) % 2 ? orange : yellow
         strips.quad(p(-0.3, -6.2), p(0.2, -6.2), p(0.9, -3.5), p(0.4, -3.5), a.up, c)
         strips.quad(p(0.4, -3.5), p(0.9, -3.5), p(0.2, -0.8), p(-0.3, -0.8), a.up, c)

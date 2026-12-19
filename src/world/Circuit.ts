@@ -14,7 +14,7 @@ const H = CELL / 2
 const LOOP_R = 14
 const LOOP_SHIFT = 16
 
-type Piece = { length: number; at(u: number): { pos: Vector3; right: Vector3; feature?: string; ramp?: number } }
+type Piece = { length: number; at(u: number): { pos: Vector3; right: Vector3; feature?: string; ramp?: number; lane?: -1 | 1 } }
 
 const dirOf = (a: Cell, b: Cell) => new Vector3(b.x - a.x, 0, -(b.y - a.y))
 const rightOf = (t: Vector3) => new Vector3(t.z, 0, -t.x).normalize()
@@ -71,7 +71,9 @@ function pieces(path: Cell[]): Piece[] {
       }
       // Drift left, boost, loop (exiting to the right), drift back to the middle.
       const right = rightOf(din)
-      out.push(straight(entry, din, 30, 0, -LOOP_SHIFT / 2, (u) => (u > 0.55 ? 'boost' : undefined)))
+      const run = straight(entry, din, 30, 0, -LOOP_SHIFT / 2, (u) => (u > 0.55 ? 'boost' : undefined))
+      const lane = (cell.x + cell.y) % 2 ? 1 : -1 // boost pad lane: fixed per cell, so it varies from loop to loop
+      out.push({ length: run.length, at: (u) => ({ ...run.at(u), lane }) })
       const base = entry.add(din.scale(30))
       out.push({
         length: 2 * Math.PI * LOOP_R,
@@ -105,7 +107,7 @@ export function circuitSamples(path: Cell[]): Sample[] {
   const r = Math.max(0, path.findIndex((_, i) => isStraight(path, i) && !path[i].loop && !path[i].jump))
   path = [...path.slice(r), ...path.slice(0, r)]
   // Dense polyline first, then resample at an even spacing that divides the lap exactly.
-  const dense: { pos: Vector3; right: Vector3; feature?: string; ramp?: number; s: number }[] = []
+  const dense: { pos: Vector3; right: Vector3; feature?: string; ramp?: number; lane?: -1 | 1; s: number }[] = []
   let s = 0
   for (const piece of pieces(path)) {
     const count = Math.ceil(piece.length / 0.5)
@@ -135,6 +137,7 @@ export function circuitSamples(path: Cell[]): Sample[] {
       up: Vector3.Up(),
       curvature: 0,
       feature: t < 0.5 ? a.feature : b.feature,
+      lane: t < 0.5 ? a.lane : b.lane,
       ramp: a.ramp !== undefined || b.ramp !== undefined ? (a.ramp ?? 0) + ((b.ramp ?? 0) - (a.ramp ?? 0)) * t : undefined,
     })
   }

@@ -5,7 +5,7 @@ import { Color3, MeshBuilder, NullEngine, Scene, TransformNode, VertexBuffer } f
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom' })
 const { Car, STATS } = await server.ssrLoadModule('/src/game/Car.ts')
-const { Road } = await server.ssrLoadModule('/src/world/Road.ts')
+const { Road, HALF_WIDTH } = await server.ssrLoadModule('/src/world/Road.ts')
 const { Traffic } = await server.ssrLoadModule('/src/game/Traffic.ts')
 const { Race } = await server.ssrLoadModule('/src/game/Race.ts')
 const { Sound } = await server.ssrLoadModule('/src/game/Sound.ts')
@@ -42,8 +42,8 @@ test('only the chevron lane activates a road boost', () => {
   const { engine, scene, road } = world()
   try {
     const frameAt = road.frameAt.bind(road)
-    road.frameAt = s => ({ ...frameAt(s), feature: 'boost' })
-    for (const [d, boosted] of [[-3.5, true], [0, false], [3.5, false]]) {
+    for (const [lane, d, boosted] of [[undefined, -3.5, true], [undefined, 0, false], [undefined, 3.5, false], [1, 3.5, true], [1, -3.5, false]]) {
+      road.frameAt = s => ({ ...frameAt(s), feature: 'boost', lane })
       const car = new Car(scene, 'sports')
       car.d = d
       car.v = 10
@@ -187,6 +187,45 @@ test('endless Crazy roads include ramps and loops and cars take off and land', (
     ordinary.road.generateTo(6000)
     assert(ordinary.road.samples.every(p => p.ramp === undefined))
   } finally { ordinary.engine.dispose() }
+})
+
+test('boost pads use both lanes', () => {
+  const { engine, road } = world({ crazy: true })
+  try {
+    road.generateTo(30000)
+    const lanes = new Set(road.samples.filter(p => p.feature === 'boost').map(p => p.lane))
+    assert.deepEqual([...lanes].sort(), [-1, 1])
+  } finally { engine.dispose() }
+})
+
+test('countryside scenery stays off the road around loops', async () => {
+  const { Countryside } = await server.ssrLoadModule('/src/world/Countryside.ts')
+  const engine = new NullEngine()
+  const scene = new Scene(engine)
+  const env = new Countryside()
+  env.setup(scene)
+  const verts = []
+  const decorate = env.decorate.bind(env)
+  env.decorate = (section, strips) => {
+    const from = strips.indices.length
+    decorate(section, strips)
+    for (const k of strips.indices.slice(from)) verts.push(strips.positions.slice(3 * k, 3 * k + 3))
+  }
+  try {
+    const road = new Road(scene, env, 2, { crazy: true, junctions: false })
+    for (let s = 0; s < 3000; s += 30) road.update(s, road.frameAt(s).pos, Infinity)
+    assert(road.samples.some(p => p.feature === 'loop'))
+    const cell = (x, z) => `${Math.floor(x / 6)},${Math.floor(z / 6)}`
+    const grid = new Map()
+    for (const p of road.samples) if (p.up.y > 0.8) grid.set(cell(p.pos.x, p.pos.z), [...(grid.get(cell(p.pos.x, p.pos.z)) ?? []), p])
+    const near = (x, z) => [-6, 0, 6].flatMap(i => [-6, 0, 6].flatMap(j => grid.get(cell(x + i, z + j)) ?? []))
+    // A scenery vertex 5 cm to 4 m above the drivable surface of the road is something you'd drive through.
+    const onRoad = verts.filter(([x, y, z]) => near(x, z).some(p => {
+      const dx = x - p.pos.x, dz = z - p.pos.z, dy = y - p.pos.y - (p.ramp ?? 0)
+      return Math.abs(dx * p.tangent.x + dz * p.tangent.z) < 1.5 && Math.abs(dx * p.right.x + dz * p.right.z) < HALF_WIDTH - 0.3 && dy > 0.05 && dy < 4
+    }))
+    assert.equal(onRoad.length, 0)
+  } finally { engine.dispose() }
 })
 
 test('a resampled circuit ramp launches the car and lets it land', () => {

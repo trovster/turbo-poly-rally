@@ -142,7 +142,8 @@ export class Car {
     }
     const st = this.stats
     const frame = road.frameAt(this.s)
-    if (frame.feature === 'boost' && this.d > -6.2 && this.d < -0.8 && this.v > 0) this.boost = Math.max(this.boost, 16)
+    const lane = this.d * (frame.lane ?? -1) // distance into the boost pad's lane
+    if (frame.feature === 'boost' && lane > 0.8 && lane < 6.2 && this.v > 0) this.boost = Math.max(this.boost, 16)
     if (frame.feature === 'loop') {
       // Walls keep you on the loop, and there's always enough speed to get round.
       limit = HALF_WIDTH - 1.2
