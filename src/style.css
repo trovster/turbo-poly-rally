@@ -1496,7 +1496,7 @@ body.tilt .round.hbrake {
 }
 .hud.bonus .cp-bonus {
   display: block;
-  animation: bonus 1.5s ease-out forwards;
+  animation: bonus 1s ease-out forwards;
 }
 @keyframes bonus {
   0% {
@@ -1550,7 +1550,10 @@ body.tilt .round.hbrake {
 }
 .hud.cheering .cheer {
   display: flex;
-  animation: count-pop 1.5s ease-out forwards;
+  animation: count-pop 1s ease-out forwards;
+}
+.hud.cheering .cheer.lvl {
+  animation-duration: 1.25s;
 }
 /* the resume countdown wins over a cheer; nothing moves while paused */
 .hud.counting .cheer {
