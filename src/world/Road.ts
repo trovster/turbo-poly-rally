@@ -832,15 +832,10 @@ export class Road {
       return this.repairSource
     }
     if (!this.pickupSource) {
-      const gem = MeshBuilder.CreatePolyhedron('gem', { type: 1, size: 0.9 })
-      gem.scaling.y = 1.4
-      gem.bakeCurrentTransformIntoVertices()
-      const ring = MeshBuilder.CreateTorus('ring', { diameter: 2.4, thickness: 0.22, tessellation: 12 })
-      ring.rotation.x = Math.PI / 2
-      ring.bakeCurrentTransformIntoVertices()
+      // A yellow lightning bolt with an orange edge: a bigger, thinner orange bolt behind it.
       this.pickupSource = makeProp(this.scene, 'pickup', [
-        [gem, '#ffd23f'],
-        [ring, '#ff7a1a'],
+        ...bolt(1, 0.45).map((m) => [m, '#ffd23f'] as [Mesh, string]),
+        ...bolt(1.18, 0.3).map((m) => [m, '#ff7a1a'] as [Mesh, string]),
       ])
       const glow = new StandardMaterial('pickupMat', this.scene)
       glow.disableLighting = true
@@ -856,6 +851,15 @@ export class Road {
     this.grid.clear()
     this.material.dispose()
   }
+}
+
+/** A lightning bolt facing ±z, `t` thick: two overlapping blades, one pointing up-right and one down-left. */
+function bolt(scale: number, t: number): Mesh[] {
+  return [1, -1].map((k) => {
+    const blade = [[0.42, 1.05], [-0.6, -0.12], [0.26, -0.12]].map(([x, y]) => [x * k * scale, y * k * scale])
+    const vertex = [...blade.map(([x, y]) => [x, y, t / 2]), ...blade.map(([x, y]) => [x, y, -t / 2])]
+    return MeshBuilder.CreatePolyhedron('bolt', { custom: { vertex, face: [[0, 1, 2], [5, 4, 3], [0, 3, 4, 1], [1, 4, 5, 2], [2, 5, 3, 0]] } })
+  })
 }
 
 /** What Road needs to move a car from one road onto another. */
