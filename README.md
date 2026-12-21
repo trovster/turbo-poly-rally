@@ -2,7 +2,7 @@
 
 # Turbo Poly Rally
 
-**Low-poly, full throttle.**
+> **Low-poly, full throttle.**
 
 Turbo Poly Rally is a Babylon.js arcade racer through colourful low-poly worlds. Run `npm ci` and `npm run dev` with Node 24 (`.nvmrc`). `npm test` checks gameplay regressions; `npm run build` runs TypeScript and produces `dist/`.
 
