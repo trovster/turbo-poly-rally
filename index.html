@@ -75,6 +75,27 @@
       @keyframes splash-pulse { to { transform: scale(1.03); } }
     </style>
     <title>Turbo Poly Rally — An Arcade Racing Game.</title>
+    <script>
+      // iPhones zoom in on a quick second tap, whatever touch-action, dblclick or the viewport tag say. Only cancelling the tap
+      // stops it. That loses its click, so pass one on if it was on a control. Text boxes and menus are left alone.
+      {
+        let last = -1000, cancelled = false
+        const control = (e) => e.target.closest('button, a, label, input, select, textarea')
+        addEventListener('touchstart', (e) => {
+          cancelled = e.timeStamp - last < 400 && e.cancelable && !control(e)?.matches('select, textarea, input:not([type=radio])')
+          if (cancelled) e.preventDefault()
+        }, { passive: false })
+        addEventListener('touchend', (e) => {
+          last = e.cancelable ? e.timeStamp : -1000 // not after a scroll, so quick flicks still scroll
+          if (!cancelled) return
+          e.preventDefault()
+          const touch = e.changedTouches[0], on = control(e)
+          if (on && !on.disabled && on.contains(document.elementFromPoint(touch.clientX, touch.clientY))) {
+            on.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+          }
+        }, { passive: false })
+      }
+    </script>
   </head>
   <body>
     <div id="splash" role="status" aria-label="Loading"><div class="logo"><img src="%BASE_URL%assets/ui/logo-blank.webp" alt="Turbo Poly Rally" /><span class="logo-bar"><i id="splash-fill"></i></span></div></div>

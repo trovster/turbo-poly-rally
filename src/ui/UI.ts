@@ -440,9 +440,8 @@ export class UI {
     document.addEventListener('touchstart', () => {}, { passive: true })
     // Tilt was on last time: turn it back on at the first tap (iOS only asks for motion access inside a tap).
     if (this.c.tilt) addEventListener('click', () => this.c.tilt && this.setTilt(true, false), { once: true, capture: true })
-    // Stop iOS pinch / gesture zoom and double-tap zoom.
+    // Stop iOS pinch / gesture zoom. index.html stops double-tap zoom.
     for (const t of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(t, (e) => e.preventDefault())
-    addEventListener('dblclick', (e) => e.preventDefault())
   }
 
   /** Record a choice. Nothing restarts: the background drive keeps going until Start. */
