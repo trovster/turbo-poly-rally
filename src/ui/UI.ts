@@ -350,7 +350,7 @@ export class UI {
         <div class="row"><button class="alt restart">Restart ${kbd('R')}</button><button class="alt tomenu">Menu ${kbd('M')}</button></div>
         <button class="chip sound-toggle" aria-pressed="true">Sound on</button>
       </div></section>
-      <section class="rotate">${logo}<div class="phone">&#128241;</div><h2>Turn your device.</h2><p>Turbo Poly Rally is played in landscape.</p><small>Nothing happens? Switch off rotation lock in Control Centre.</small></section>`
+      <section class="rotate">${logo}<div class="phone"></div><h2>Turn your device.</h2><p>Turbo Poly Rally is played in landscape.</p><small>Nothing happens? Switch off rotation lock in Control Centre.</small></section>`
   }
 
   private wire() {
