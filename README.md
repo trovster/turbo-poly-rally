@@ -1,4 +1,4 @@
-![Turbo Poly Rally — Low-poly, full throttle.](public/assets/img/og-image.jpg)
+![Turbo Poly Rally: Low-poly, full throttle.](public/assets/img/og-image.jpg)
 
 # Turbo Poly Rally
 
