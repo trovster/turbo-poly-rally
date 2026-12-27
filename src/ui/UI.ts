@@ -406,7 +406,8 @@ export class UI {
       if ((e.target as HTMLElement).closest('button:not([data-c])')) this.game.ensureSound().click()
     })
 
-    addEventListener('resize', () => this.fit())
+    // not the window's resize: iOS rotations and the home-screen height fix change the menu without a usable one
+    new ResizeObserver(() => this.fit()).observe($(this.root, '.m-body'))
     document.addEventListener('visibilitychange', () => document.hidden && this.pause())
     matchMedia('(orientation: portrait)').addEventListener('change', (e) => e.matches && this.pause())
     addEventListener('keydown', (e) => {

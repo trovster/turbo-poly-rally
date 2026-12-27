@@ -6,6 +6,20 @@ import { UI, type Step } from './ui/UI'
 import { DEMO, circuitSamples } from './world/Circuit'
 import { PRESETS, presetCells, randomCells } from './world/Tracks'
 
+// iOS home-screen apps under the translucent status bar can lay out one status bar short of the screen, leaving a strip at the
+// bottom, and report it inconsistently. A full-screen app is the size of the screen, so when the window is full width, size the
+// game from the screen (--app-h) instead of the viewport, as page content: iOS doesn't paint position: fixed in that strip.
+if ((navigator as Navigator & { standalone?: boolean }).standalone) {
+  const root = document.documentElement
+  root.classList.add('standalone')
+  const fit = () => {
+    const short = Math.min(screen.width, screen.height), long = Math.max(screen.width, screen.height), w = root.clientWidth
+    root.style.setProperty('--app-h', w === short ? `${long}px` : w === long ? `${short}px` : '100%')
+  }
+  new ResizeObserver(fit).observe(root)
+  addEventListener('load', fit)
+}
+
 const canvas = document.createElement('canvas')
 canvas.id = 'game'
 document.querySelector('#app')!.append(canvas)

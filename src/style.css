@@ -69,6 +69,15 @@ img {
   display: none;
   pointer-events: none;
 }
+/* iOS home-screen app: page content the height of the screen (see main.ts) */
+.standalone :is(#app, #game),
+.standalone #ui > section,
+.standalone #ui > div {
+  position: absolute;
+  height: var(--app-h, 100%);
+  min-height: 0;
+  overflow: clip; /* or a panel wider than the screen widens the page */
+}
 #ui button {
   pointer-events: auto;
 }
