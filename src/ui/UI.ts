@@ -321,7 +321,7 @@ export class UI {
         </div>
         <div class="m-foot">
           <button class="alt m-back">&#8249; Back</button>
-          <p class="hint">Enter next &middot; Esc back &middot; Arrows or WASD drive &middot; Space handbrake &middot; H horn &middot; L lights &middot; F flash &middot; P pause</p>
+          <p class="hint">Enter next &middot; Esc back &middot; Arrows or WASD drive &middot; Space handbrake &middot; H horn &middot; L lights &middot; F flash</p>
           <button class="start m-next">Next &#8250;</button>
         </div>
       </section>
